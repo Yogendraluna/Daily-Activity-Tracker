@@ -1,0 +1,152 @@
+"""Turn a raw (process exe, window title) into a friendly app name, a category
+and a best-guess project. The AI summary does the deep 'practice vs project'
+reasoning; this just provides clean structured signal."""
+import os
+import re
+
+# exe (lowercased) -> (Friendly name, category)
+APP_MAP = {
+    "blender.exe": ("Blender", "3D / Modeling"),
+    "unrealeditor.exe": ("Unreal Engine", "Game Dev"),
+    "ue4editor.exe": ("Unreal Engine", "Game Dev"),
+    "ue5editor.exe": ("Unreal Engine", "Game Dev"),
+    "unrealengine.exe": ("Unreal Engine", "Game Dev"),
+    "3dsmax.exe": ("3ds Max", "3D / Modeling"),
+    "maya.exe": ("Maya", "3D / Modeling"),
+    "zbrush.exe": ("ZBrush", "3D / Modeling"),
+    "substance painter.exe": ("Substance Painter", "3D / Texturing"),
+    "designer.exe": ("Substance Designer", "3D / Texturing"),
+    "marmoset toolbag.exe": ("Marmoset Toolbag", "3D / Rendering"),
+    "photoshop.exe": ("Photoshop", "2D / Design"),
+    "illustrator.exe": ("Illustrator", "2D / Design"),
+    "afterfx.exe": ("After Effects", "Video / Motion"),
+    "premiere.exe": ("Premiere Pro", "Video / Editing"),
+    "davinci resolve.exe": ("DaVinci Resolve", "Video / Editing"),
+    "resolve.exe": ("DaVinci Resolve", "Video / Editing"),
+    "obs64.exe": ("OBS Studio", "Recording"),
+    "code.exe": ("VS Code", "Coding"),
+    "cursor.exe": ("Cursor", "Coding"),
+    "devenv.exe": ("Visual Studio", "Coding"),
+    "rider64.exe": ("Rider", "Coding"),
+    "pycharm64.exe": ("PyCharm", "Coding"),
+    "windowsterminal.exe": ("Terminal", "Coding"),
+    "powershell.exe": ("PowerShell", "Coding"),
+    "cmd.exe": ("Command Prompt", "Coding"),
+    "chrome.exe": ("Google Chrome", "Browser"),
+    "brave.exe": ("Brave", "Browser"),
+    "msedge.exe": ("Microsoft Edge", "Browser"),
+    "firefox.exe": ("Firefox", "Browser"),
+    "opera.exe": ("Opera", "Browser"),
+    "claude.exe": ("Claude", "AI Assistant"),
+    "chatgpt.exe": ("ChatGPT", "AI Assistant"),
+    "discord.exe": ("Discord", "Communication"),
+    "slack.exe": ("Slack", "Communication"),
+    "whatsapp.exe": ("WhatsApp", "Communication"),
+    "telegram.exe": ("Telegram", "Communication"),
+    "notion.exe": ("Notion", "Notes"),
+    "obsidian.exe": ("Obsidian", "Notes"),
+    "explorer.exe": ("File Explorer", "System"),
+    "spotify.exe": ("Spotify", "Music"),
+    "winword.exe": ("Word", "Documents"),
+    "excel.exe": ("Excel", "Documents"),
+    "powerpnt.exe": ("PowerPoint", "Documents"),
+}
+
+BROWSER_EXES = {"chrome.exe", "brave.exe", "msedge.exe", "firefox.exe", "opera.exe"}
+
+# Suffixes browsers append to their window title -> stripped to get the tab.
+BROWSER_SUFFIXES = [
+    " - Google Chrome",
+    " - Brave",
+    " and 1 more page - Brave",
+    " - Microsoft​ Edge",
+    " - Microsoft Edge",
+    " — Mozilla Firefox",
+    " - Mozilla Firefox",
+    " - Opera",
+]
+
+# Known site keywords -> a nicer label for research grouping.
+SITE_HINTS = [
+    ("youtube", "YouTube"),
+    ("- youtube", "YouTube"),
+    ("google search", "Google Search"),
+    ("stack overflow", "Stack Overflow"),
+    ("github", "GitHub"),
+    ("artstation", "ArtStation"),
+    ("reddit", "Reddit"),
+    ("chatgpt", "ChatGPT (web)"),
+    ("claude", "Claude (web)"),
+    ("gemini", "Gemini"),
+    ("documentation", "Docs"),
+    ("medium", "Article"),
+]
+
+
+def _strip_browser_suffix(title):
+    t = title
+    for suf in BROWSER_SUFFIXES:
+        if t.endswith(suf):
+            return t[: -len(suf)].strip()
+    # generic: drop last " - Something Browser" chunk
+    return t
+
+
+def infer_project(exe, title, app_name):
+    """Best guess at what the user is working on."""
+    if not title:
+        return None
+    t = title.strip()
+
+    # Blender: "Blender* [C:\\path\\Project.blend]" or "Project.blend - Blender"
+    m = re.search(r"([^\\/\[\]]+)\.blend", t, re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+
+    # Unreal: "MyGame - Unreal Editor" / "Level - MyGame - Unreal Editor"
+    if "unreal" in exe:
+        parts = [p.strip() for p in t.split(" - ") if p.strip()]
+        parts = [p for p in parts if "unreal" not in p.lower()]
+        if parts:
+            return parts[-1]
+
+    # Any doc-style app: "File.ext - App" -> File
+    fm = re.search(r"([^\\/]+\.(?:psd|ai|aep|prproj|max|ma|mb|ztl|spp|sbs|uproject|py|cpp|cs|js|ts|tsx|blend1?))",
+                   t, re.IGNORECASE)
+    if fm:
+        return os.path.splitext(fm.group(1))[0].strip()
+
+    # Browser: classify site
+    if exe in BROWSER_EXES:
+        low = t.lower()
+        for key, label in SITE_HINTS:
+            if key in low:
+                return label
+        tab = _strip_browser_suffix(t)
+        return (tab[:40] + "…") if len(tab) > 40 else tab or "Web"
+
+    # Generic "Something - App": take the leading segment as the doc/project.
+    if " - " in t:
+        lead = t.split(" - ")[0].strip()
+        if lead and lead.lower() != app_name.lower():
+            return lead[:50]
+    return None
+
+
+def classify(exe, title, url=None):
+    """Return (app_name, category, project). When a browser URL is available it
+    yields a far more precise project/site than the tab-title heuristic."""
+    exe_l = (exe or "").lower()
+    app_name, category = APP_MAP.get(exe_l, (None, None))
+    if app_name is None:
+        # Unknown app: derive a name from the exe.
+        base = os.path.splitext(exe_l)[0] if exe_l else "Unknown"
+        app_name = base.replace("_", " ").title() if base else "Unknown"
+        category = "Other"
+    if exe_l in BROWSER_EXES and url:
+        import browser_url
+        site = browser_url.site_name(url)
+        if site:
+            return app_name, category, site
+    project = infer_project(exe_l, title or "", app_name)
+    return app_name, category, project

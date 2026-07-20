@@ -1,0 +1,571 @@
+"""Flask dashboard + JSON API for todos, activity and reports."""
+import time
+from datetime import datetime
+
+from flask import Flask, jsonify, request, render_template
+
+import autostart
+import database as db
+import llm
+import tracker
+from config import REPORTS_DIR
+from scheduler import upgrade_pending_reports
+from summarizer import _aggregate, _fmt_dur, _is_work, generate_report, rebuild_report_markdown
+
+app = Flask(__name__)
+app.config["TEMPLATES_AUTO_RELOAD"] = True  # pick up index.html edits w/o restart
+app.config["MAX_CONTENT_LENGTH"] = 256 * 1024  # reject oversized request bodies
+
+VALID_STATUS = {"done", "in_progress", "pending"}
+MAX_TEXT = 500
+
+# Set by app.py so the dashboard can pause/resume + read state.
+TRACKER = None
+
+
+def _today():
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _body():
+    """Request JSON as a dict, never raising on a bad/empty body."""
+    return request.get_json(silent=True) or {}
+
+
+def _clean_text(v):
+    return (v or "").strip()[:MAX_TEXT]
+
+
+def _safe_day(day):
+    """Return day only if it's a real YYYY-MM-DD, else today — blocks path
+    traversal / junk from reaching file paths and queries."""
+    from summarizer import is_day
+    return day if is_day(day) else _today()
+
+
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+
+@app.before_request
+def _guard_host():
+    """Only serve requests addressed to the local machine. Blocks DNS-rebinding
+    where a remote page tries to reach this API via a hostname that resolves to
+    127.0.0.1 (the Host header would be the attacker's domain, not localhost)."""
+    host = (request.host or "").split(":")[0].lower()
+    if host not in _LOCAL_HOSTS:
+        return jsonify({"error": "forbidden host"}), 403
+
+    # CSRF guard: the Host check above can't stop a page on evil.com from POSTing
+    # straight to 127.0.0.1 (the Host header is still 127.0.0.1). So for any
+    # state-changing request, reject a cross-site Origin/Referer. Same-origin
+    # dashboard calls send Origin http://127.0.0.1:<port>; non-browser clients
+    # (and the OAuth flow) send neither header and are allowed through.
+    if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        source = request.headers.get("Origin") or request.headers.get("Referer")
+        if source:
+            from urllib.parse import urlparse
+            src_host = (urlparse(source).hostname or "").lower()
+            if src_host and src_host not in _LOCAL_HOSTS:
+                return jsonify({"error": "forbidden origin"}), 403
+
+
+@app.errorhandler(Exception)
+def _json_errors(e):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return jsonify({"error": e.name, "status": e.code}), e.code
+    app.logger.exception("Unhandled error")
+    return jsonify({"error": "internal error"}), 500
+
+
+# ---------------------------------------------------------------------------
+# Pages
+# ---------------------------------------------------------------------------
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+# ---------------------------------------------------------------------------
+# Status
+# ---------------------------------------------------------------------------
+@app.route("/api/status")
+def status():
+    online = llm.is_online()
+    return jsonify({
+        "today": _today(),
+        "paused": bool(TRACKER.paused) if TRACKER else False,
+        "autostart": autostart.is_enabled(),
+        "ai_enabled": online,
+        "ai_model": llm.detect_model() if online else None,
+        "now": datetime.now().strftime("%H:%M"),
+    })
+
+
+@app.route("/api/pause", methods=["POST"])
+def pause():
+    paused = TRACKER.toggle_pause() if TRACKER else False
+    return jsonify({"paused": paused})
+
+
+@app.route("/api/autostart/toggle", methods=["POST"])
+def autostart_toggle():
+    return jsonify({"autostart": autostart.toggle()})
+
+
+# ---------------------------------------------------------------------------
+# Activity
+# ---------------------------------------------------------------------------
+@app.route("/api/today")
+def today_activity():
+    day = request.args.get("day", _today())
+    agg = _aggregate(day)
+    rows = db.get_activity(day)
+    timeline = [{
+        "app": r["app"], "title": r["title"], "project": r["project"],
+        "category": r["category"], "duration": r["duration"],
+        "dur_h": _fmt_dur(r["duration"]),
+        "start": datetime.fromtimestamp(r["start_ts"]).strftime("%H:%M"),
+        "end": datetime.fromtimestamp(r["end_ts"]).strftime("%H:%M"),
+        "idle": bool(r["is_idle"]),
+    } for r in rows]
+
+    # Append the live, in-progress session (today only) as an open entry.
+    live = tracker.live_session()
+    if live and live["elapsed"] >= 1 and day == _today():
+        timeline.append({
+            "app": live["app"], "title": live["title"], "project": live["project"],
+            "category": live["category"], "duration": int(live["elapsed"]),
+            "dur_h": _fmt_dur(live["elapsed"]),
+            "start": datetime.fromtimestamp(live["start_ts"]).strftime("%H:%M"),
+            "end": "now", "idle": bool(live["is_idle"]),
+        })
+
+    def pack(d):
+        return sorted(
+            [{"label": k, "seconds": v, "human": _fmt_dur(v)} for k, v in d.items()],
+            key=lambda x: -x["seconds"],
+        )
+
+    # Projects & files: drop non-work (Spotify/System) and merge duplicates
+    # (e.g. YouTube listed many times) by a normalized app+project key.
+    merged = {}
+    for (a, p), s in agg["by_proj"].items():
+        if not _is_work(agg, a, p):
+            continue
+        key = (a, (p or "").strip().lower())
+        if key in merged:
+            merged[key]["seconds"] += s
+        else:
+            merged[key] = {"app": a, "project": p, "seconds": s}
+    projects = sorted(
+        [{**v, "human": _fmt_dur(v["seconds"])} for v in merged.values()],
+        key=lambda x: -x["seconds"],
+    )
+    return jsonify({
+        "day": day,
+        "total": agg["total"], "total_h": _fmt_dur(agg["total"]),
+        "idle": agg["idle"], "idle_h": _fmt_dur(agg["idle"]),
+        "by_category": pack(agg["by_cat"]),
+        "by_app": pack(agg["by_app"]),
+        "projects": projects,
+        "timeline": list(reversed(timeline)),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Todos
+# ---------------------------------------------------------------------------
+@app.route("/api/todos")
+def todos():
+    day = request.args.get("day", _today())
+    return jsonify(db.get_todos(day))
+
+
+@app.route("/api/todos/all")
+def todos_all():
+    return jsonify(db.get_all_todos())
+
+
+@app.route("/api/todos", methods=["POST"])
+def add_todo():
+    data = _body()
+    text = _clean_text(data.get("text"))
+    day = data.get("day") or _today()
+    if text:
+        tid = db.add_todo(text, day)
+        for s in (data.get("subtasks") or [])[:50]:
+            st = _clean_text(s.get("text") if isinstance(s, dict) else s)
+            if st:
+                db.add_todo_subtask(tid, st, bool(s.get("done")) if isinstance(s, dict) else False)
+    return jsonify(db.get_todos(day))
+
+
+def _sync_todo_workdone(day, todo_id):
+    """When a todo becomes done (incl. via its sub-tasks), mirror it into Work
+    Done; when it re-opens, remove it — same rule as checking a todo directly."""
+    info = db.todo_is_done(todo_id)
+    if not info:
+        return
+    text = info["text"]
+    if info["done"]:
+        if not db.report_task_exists(day, text):
+            db.add_report_task(day, text, "done")
+    else:
+        db.delete_report_tasks_by_text(day, text)
+    rebuild_report_markdown(day)
+
+
+@app.route("/api/todo/<int:todo_id>/subtask", methods=["POST"])
+def todo_subtask_add(todo_id):
+    data = _body()
+    text = _clean_text(data.get("text"))
+    if text:
+        db.add_todo_subtask(todo_id, text, bool(data.get("done")))
+    day = data.get("day") or _today()
+    _sync_todo_workdone(day, todo_id)
+    return jsonify(_report_payload(day))
+
+
+@app.route("/api/todo-subtask/<int:sid>/toggle", methods=["POST"])
+def todo_subtask_toggle(sid):
+    data = _body()
+    db.toggle_todo_subtask(sid, bool(data.get("done")))
+    day = data.get("day") or _today()
+    if data.get("todo_id"):
+        _sync_todo_workdone(day, int(data["todo_id"]))
+    return jsonify(_report_payload(day))
+
+
+@app.route("/api/todo-subtask/<int:sid>", methods=["DELETE"])
+def todo_subtask_delete(sid):
+    db.delete_todo_subtask(sid)
+    return jsonify(_report_payload(request.args.get("day") or _today()))
+
+
+@app.route("/api/todos/<int:todo_id>/toggle", methods=["POST"])
+def toggle_todo(todo_id):
+    db.toggle_todo(todo_id, bool(_body().get("done")), time.time())
+    return jsonify({"ok": True})
+
+
+@app.route("/api/todos/<int:todo_id>", methods=["PUT"])
+def edit_todo(todo_id):
+    text = _clean_text(_body().get("text"))
+    if text:
+        db.edit_todo(todo_id, text)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/todos/<int:todo_id>", methods=["DELETE"])
+def delete_todo(todo_id):
+    db.delete_todo(todo_id)
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Reports
+# ---------------------------------------------------------------------------
+@app.route("/api/days")
+def days():
+    return jsonify(db.get_days_with_data())
+
+
+def _report_payload(day):
+    """Everything the Reports screen needs for one day."""
+    rep = db.get_report(day)
+    agg = _aggregate(day)
+    tasks = db.get_report_tasks(day)
+    subs_by_task = db.get_subtasks_for_day(day)
+    for t in tasks:
+        subs = subs_by_task.get(t["id"], [])
+        t["subtasks"] = subs
+        t["sub_done"] = sum(1 for s in subs if s["done"])
+        t["sub_total"] = len(subs)
+    todos = db.get_todos(day)
+    tsubs = db.get_todo_subtasks_for_day(day)
+    for t in todos:
+        st = tsubs.get(t["id"], [])
+        t["subtasks"] = st
+        t["sub_done"] = sum(1 for s in st if s["done"])
+        t["sub_total"] = len(st)
+    total = agg["total"] or 1
+
+    breakdown = sorted(
+        [{"label": c, "seconds": s, "human": _fmt_dur(s),
+          "pct": round(s / total * 100)} for c, s in agg["by_cat"].items()],
+        key=lambda x: -x["seconds"],
+    )
+    n_projects = len({(p or "").strip().lower() for (a, p) in agg["by_proj"].keys()
+                      if _is_work(agg, a, p)})
+    n_apps = len(agg["by_app"])
+    gen_ts = rep["generated_ts"] if rep else None
+    return {
+        "day": day,
+        "generated": rep is not None,
+        "engine": rep["engine"] if rep else None,
+        "edited": bool(rep["edited"]) if rep else False,
+        "ai_notes": (rep.get("ai_notes") if rep else None) or "",
+        "generated_at": datetime.fromtimestamp(gen_ts).strftime("%I:%M %p").lstrip("0")
+                        if gen_ts else None,
+        "tasks": tasks,
+        "todos": todos,
+        "todos_done": sum(1 for t in todos if t["done"]),
+        "stats": {
+            "active": _fmt_dur(agg["total"]), "idle": _fmt_dur(agg["idle"]),
+            "projects": n_projects, "apps": n_apps,
+        },
+        "breakdown": breakdown,
+        "total_active": _fmt_dur(agg["total"]),
+    }
+
+
+@app.route("/api/report/<day>")
+def report(day):
+    return jsonify(_report_payload(_safe_day(day)))
+
+
+@app.route("/api/report/generate", methods=["POST"])
+def report_generate():
+    day = _safe_day(_body().get("day"))
+    generate_report(day)
+    return jsonify(_report_payload(day))
+
+
+# ---- editable work-done tasks ----
+@app.route("/api/report/<day>/task", methods=["POST"])
+def report_task_add(day):
+    day = _safe_day(day)
+    data = _body()
+    text = _clean_text(data.get("text"))
+    status = data.get("status")
+    if status not in VALID_STATUS:
+        status = "done"
+    subtasks = data.get("subtasks") or []
+    if text:
+        tid = db.add_report_task(day, text, status)
+        for s in subtasks[:50]:
+            st = _clean_text(s.get("text") if isinstance(s, dict) else s)
+            if st:
+                db.add_subtask(tid, st, bool(s.get("done")) if isinstance(s, dict) else False)
+        rebuild_report_markdown(day)
+    return jsonify(_report_payload(day))
+
+
+# ---- sub-tasks ----
+@app.route("/api/report/task/<int:task_id>/subtask", methods=["POST"])
+def subtask_add(task_id):
+    data = _body()
+    text = _clean_text(data.get("text"))
+    if text:
+        db.add_subtask(task_id, text, bool(data.get("done")))
+    return jsonify(_report_payload(data.get("day") or _today()))
+
+
+@app.route("/api/report/subtask/<int:subtask_id>/toggle", methods=["POST"])
+def subtask_toggle(subtask_id):
+    data = _body()
+    db.toggle_subtask(subtask_id, bool(data.get("done")))
+    return jsonify(_report_payload(data.get("day") or _today()))
+
+
+@app.route("/api/report/subtask/<int:subtask_id>", methods=["DELETE"])
+def subtask_delete(subtask_id):
+    db.delete_subtask(subtask_id)
+    return jsonify(_report_payload(request.args.get("day") or _today()))
+
+
+@app.route("/api/report/task/<int:task_id>", methods=["PUT"])
+def report_task_edit(task_id):
+    data = _body()
+    text = _clean_text(data.get("text")) or None if data.get("text") is not None else None
+    status = data.get("status")
+    if status is not None and status not in VALID_STATUS:
+        status = None
+    db.update_report_task(task_id, text=text, status=status)
+    day = data.get("day")
+    if day:
+        rebuild_report_markdown(day)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/report/task/<int:task_id>", methods=["DELETE"])
+def report_task_delete(task_id):
+    db.delete_report_task(task_id)
+    day = request.args.get("day")
+    if day and __import__("summarizer").is_day(day):
+        rebuild_report_markdown(day)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/report/<day>/todo-task", methods=["POST"])
+def report_todo_task(day):
+    """Keep Work Done in sync with a todo: checking a todo adds it as a done
+    task; unchecking removes the matching task."""
+    day = _safe_day(day)
+    data = _body()
+    text = _clean_text(data.get("text"))
+    if text:
+        if data.get("done"):
+            if not db.report_task_exists(day, text):
+                db.add_report_task(day, text, "done")
+        else:
+            db.delete_report_tasks_by_text(day, text)
+        rebuild_report_markdown(day)
+    return jsonify(_report_payload(day))
+
+
+# ---------------------------------------------------------------------------
+# Plugins — pluggable integrations (Google Calendar first; more can be added).
+# ---------------------------------------------------------------------------
+@app.route("/api/plugins")
+def plugins_list():
+    import gcal
+    return jsonify([
+        {"id": "gcal", "name": "Google Calendar",
+         "desc": "Sync your events, meetings and schedule.",
+         "status": gcal.status(), "real": True},
+        {"id": "slack", "name": "Slack",
+         "desc": "Receive updates and notifications in Slack.", "placeholder": True},
+        {"id": "notion", "name": "Notion",
+         "desc": "Sync tasks and notes to your Notion workspace.", "placeholder": True},
+        {"id": "github", "name": "GitHub",
+         "desc": "Track commits, pull requests and activity.", "placeholder": True},
+        {"id": "toggl", "name": "Toggl Track",
+         "desc": "Import time entries and track productivity.", "placeholder": True},
+    ])
+
+
+@app.route("/api/plugins/gcal/events")
+def gcal_events():
+    import gcal
+    return jsonify({"status": gcal.status(), "events": gcal.upcoming(12)})
+
+
+@app.route("/api/meetings")
+def meetings():
+    import gcal
+    return jsonify({"status": gcal.status(), "events": gcal.events()})
+
+
+@app.route("/api/plugins/gcal/connect", methods=["POST"])
+def gcal_connect():
+    import gcal
+    return jsonify(gcal.connect())
+
+
+@app.route("/api/plugins/gcal/disconnect", methods=["POST"])
+def gcal_disconnect():
+    import gcal
+    return jsonify(gcal.disconnect())
+
+
+# ---------------------------------------------------------------------------
+# Test tools (dashboard 🧪 Test tab) — try the app without waiting for a full
+# day or juggling environment variables.
+# ---------------------------------------------------------------------------
+@app.route("/api/test/state")
+def test_state():
+    day = _today()
+    acts = db.get_activity(day)
+    return jsonify({
+        "ignore_hours": bool(TRACKER.ignore_hours) if TRACKER else False,
+        "lm_online": llm.is_online(),
+        "activity_count": len(acts),
+        "pending_upgrades": len(db.get_non_ai_report_days(llm.ENGINE_PREFIX)),
+        "has_report": db.get_report(day) is not None,
+    })
+
+
+@app.route("/api/test/ignore-hours", methods=["POST"])
+def test_ignore_hours():
+    if TRACKER:
+        TRACKER.ignore_hours = not TRACKER.ignore_hours
+    return jsonify({"ignore_hours": bool(TRACKER.ignore_hours) if TRACKER else False})
+
+
+def _seed_day(day, base_ts, samples, todos, generate=False):
+    total = sum(s[4] for s in samples) + 5 * 60
+    t = base_ts - total
+    for app_name, title, cat, proj, dur in samples:
+        db.add_activity(day, app_name, title, cat, proj, t, t + dur, 0)
+        t += dur
+        db.add_activity(day, "(idle)", "", "Idle", None, t, t + 60, 1)  # small gap
+        t += 60
+    for txt, done in todos:
+        db.add_todo(txt, day)
+    done_texts = {txt for txt, done in todos if done}
+    if done_texts:
+        for r in db.get_todos(day):
+            if r["text"] in done_texts:
+                db.toggle_todo(r["id"], True, base_ts)
+    if generate:
+        generate_report(day, prefer_ai=False)  # fast rule-based for seeded history
+
+
+@app.route("/api/test/seed", methods=["POST"])
+def test_seed():
+    """Insert realistic sample sessions + todos for TODAY and a few previous
+    days (with generated reports), so the whole dashboard — including the
+    Reports history and carried-over todos — can be explored instantly."""
+    now = time.time()
+    day_secs = 86400
+
+    today = _today()
+    _seed_day(today, now, [
+        ("Blender", "CityScene.blend - Blender", "3D / Modeling", "CityScene", 45 * 60),
+        ("Unreal Engine", "OpenWorld - Unreal Editor", "Game Dev", "OpenWorld", 30 * 60),
+        ("Brave", "How to bake lighting - YouTube - Brave", "Browser", "YouTube", 15 * 60),
+        ("VS Code", "tracker.py - Visual Studio Code", "Coding", "tracker", 20 * 60),
+        ("Claude", "Claude", "AI Assistant", None, 10 * 60),
+    ], [("Finish CityScene lighting", False), ("Block out OpenWorld level", False)])
+
+    # Previous days — with reports already generated so history is populated.
+    prev = [
+        (1, [
+            ("Blender", "Artefact_01.blend - Blender", "3D / Modeling", "Artefact_01", 40 * 60),
+            ("Blender", "Artefact_02.blend - Blender", "3D / Modeling", "Artefact_02", 35 * 60),
+            ("Discord", "Team - Discord", "Communication", None, 20 * 60),
+            ("Brave", "resume 3d artist - Google Search - Brave", "Browser", "Google Search", 15 * 60),
+        ], [("Interview 3D artist", False), ("Check resumes of 3D artist", True),
+            ("Correct museum artefacts", True)]),
+        (2, [
+            ("Unreal Engine", "MuseumExhibit - Unreal Editor", "Game Dev", "MuseumExhibit", 55 * 60),
+            ("Brave", "2d to 3d video - YouTube - Brave", "Browser", "YouTube", 25 * 60),
+            ("Photoshop", "concept_v2.psd - Photoshop", "2D / Design", "concept_v2", 20 * 60),
+        ], [("Research 2D to 3D pipeline", True), ("Exhibit layout pass", True)]),
+        (3, [
+            ("Maya", "character_rig.mb - Maya", "3D / Modeling", "character_rig", 60 * 60),
+            ("VS Code", "shader.hlsl - Visual Studio Code", "Coding", "shader", 30 * 60),
+        ], [("Rig character", True), ("Write toon shader", False)]),
+    ]
+    from datetime import datetime as _dt, timedelta
+    for offset, samples, todos in prev:
+        d = (_dt.now() - timedelta(days=offset)).strftime("%Y-%m-%d")
+        _seed_day(d, now - offset * day_secs, samples, todos, generate=True)
+
+    return jsonify({"ok": True, "added": 4, "days_seeded": 1 + len(prev)})
+
+
+@app.route("/api/test/upgrade", methods=["POST"])
+def test_upgrade():
+    online = llm.is_online()
+    upgraded = upgrade_pending_reports() if online else []
+    return jsonify({"lm_online": online, "upgraded": upgraded})
+
+
+@app.route("/api/test/clear", methods=["POST"])
+def test_clear():
+    data = request.get_json(silent=True) or {}
+    day = _safe_day(data.get("day"))
+    db.clear_day(day, todos=bool(data.get("todos")))
+    try:
+        (REPORTS_DIR / f"{day}.md").unlink(missing_ok=True)   # day is validated
+    except Exception:
+        pass
+    return jsonify({"ok": True, "cleared": day})
+
+
+def run():
+    from config import HOST, PORT
+    app.run(host=HOST, port=PORT, threaded=True, use_reloader=False)

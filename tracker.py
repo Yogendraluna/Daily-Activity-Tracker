@@ -1,0 +1,276 @@
+"""Background foreground-window tracker (Windows).
+
+Precision features:
+  * Event-driven focus tracking (SetWinEventHook) — switches are captured the
+    instant they happen, not on the next poll. A short poll still runs to catch
+    in-window title changes (tab / file switches) and idle.
+  * Browser URL capture (via browser_url / UI Automation) — the exact site is
+    recorded instead of just the tab title.
+  * Precise "away" detection — a locked workstation counts as away immediately,
+    and long idle is capped (see config.IDLE_BREAK_CAP).
+Every native call is best-effort: a failure degrades gracefully to polling.
+"""
+import ctypes
+import ctypes.wintypes as wintypes
+import threading
+import time as _time
+from datetime import datetime
+
+import psutil
+import win32gui
+import win32process
+
+from config import IDLE_BREAK_CAP, IDLE_THRESHOLD, POLL_INTERVAL, WORK_START
+from classifier import classify, BROWSER_EXES
+from database import add_activity
+import browser_url
+
+
+def _idle_seconds():
+    """Seconds since the last keyboard/mouse input."""
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+    info = LASTINPUTINFO()
+    info.cbSize = ctypes.sizeof(info)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return 0.0
+    millis = ctypes.windll.kernel32.GetTickCount() - info.dwTime
+    return millis / 1000.0
+
+
+def _is_locked():
+    """True when the workstation is locked (input is on the secure desktop)."""
+    try:
+        user32 = ctypes.windll.user32
+        MAXIMUM_ALLOWED = 0x02000000
+        hdesk = user32.OpenInputDesktop(0, False, MAXIMUM_ALLOWED)
+        if not hdesk:
+            return True                     # can't open input desktop => locked
+        UOI_NAME = 2
+        buf = ctypes.create_unicode_buffer(256)
+        needed = wintypes.DWORD()
+        ok = user32.GetUserObjectInformationW(
+            hdesk, UOI_NAME, buf, ctypes.sizeof(buf), ctypes.byref(needed))
+        user32.CloseDesktop(hdesk)
+        if not ok:
+            return False
+        return buf.value != "Default"       # "Winlogon"/"Screen-saver" => away
+    except Exception:
+        return False
+
+
+def _foreground():
+    """Return (exe_name, window_title, hwnd) of the focused window."""
+    try:
+        hwnd = win32gui.GetForegroundWindow()
+        if not hwnd:
+            return None, None, None
+        title = win32gui.GetWindowText(hwnd) or ""
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+        exe = ""
+        if pid:
+            try:
+                exe = psutil.Process(pid).name()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                exe = ""
+        return exe, title, hwnd
+    except Exception:
+        return None, None, None
+
+
+# --- event-driven foreground hook ------------------------------------------
+_EVENT_SYSTEM_FOREGROUND = 0x0003
+_WINEVENT_OUTOFCONTEXT = 0x0000
+_WINEVENT_SKIPOWNPROCESS = 0x0002
+_WM_QUIT = 0x0012
+_WinEventProc = ctypes.WINFUNCTYPE(
+    None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND,
+    wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+
+
+class ForegroundHook(threading.Thread):
+    """Calls `on_change` the instant the foreground window changes. Runs its own
+    message pump. Degrades silently — if it can't install, the tracker's poll
+    still works, just a little less instantly."""
+
+    def __init__(self, on_change):
+        super().__init__(daemon=True)
+        self._on_change = on_change
+        self._tid = None
+        self._hook = None
+        self._cb = None
+
+    def run(self):
+        try:
+            import win32api
+            user32 = ctypes.windll.user32
+            self._tid = win32api.GetCurrentThreadId()
+            self._cb = _WinEventProc(self._handler)      # keep a live reference
+            self._hook = user32.SetWinEventHook(
+                _EVENT_SYSTEM_FOREGROUND, _EVENT_SYSTEM_FOREGROUND, 0,
+                self._cb, 0, 0, _WINEVENT_OUTOFCONTEXT | _WINEVENT_SKIPOWNPROCESS)
+            if not self._hook:
+                print("[tracker] focus hook: SetWinEventHook returned 0")
+                return
+            win32gui.PumpMessages()                      # blocks until WM_QUIT
+        except Exception as e:
+            print(f"[tracker] focus hook unavailable ({e}); polling only")
+        finally:
+            try:
+                if self._hook:
+                    ctypes.windll.user32.UnhookWinEvent(self._hook)
+            except Exception:
+                pass
+
+    def _handler(self, hHook, event, hwnd, idObj, idChild, thread, ts):
+        try:
+            self._on_change()
+        except Exception:
+            pass
+
+    def stop(self):
+        if self._tid:
+            try:
+                ctypes.windll.user32.PostThreadMessageW(self._tid, _WM_QUIT, 0, 0)
+            except Exception:
+                pass
+
+
+# Set to the running Tracker so other modules can read the in-progress session.
+INSTANCE = None
+
+
+def live_session():
+    """The current, not-yet-written session as a dict (or None)."""
+    return INSTANCE.snapshot_open() if INSTANCE else None
+
+
+class Tracker(threading.Thread):
+    """Samples the foreground window and writes coalesced activity sessions."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self._stop = threading.Event()
+        self._wake = threading.Event()      # set by the focus hook / stop()
+        self.paused = False
+        self.ignore_hours = False           # Test tool: track regardless of hours
+        self._cur = None                    # current open session or None
+        self._dormant = False               # True while "away" (idle-capped/locked)
+        self._hook = None
+        global INSTANCE
+        INSTANCE = self
+
+    def snapshot_open(self):
+        c = self._cur
+        if not c:
+            return None
+        return {
+            "app": c["app"], "title": c["title"], "category": c["category"],
+            "project": c["project"], "is_idle": c["is_idle"], "url": c.get("url"),
+            "start_ts": c["start"], "elapsed": max(0.0, _time.time() - c["start"]),
+        }
+
+    # -- session helpers ----------------------------------------------------
+    def _open(self, app, title, category, project, is_idle, url=None):
+        self._cur = {
+            "day": datetime.now().strftime("%Y-%m-%d"),
+            "app": app, "title": title, "category": category,
+            "project": project, "start": _time.time(), "is_idle": is_idle,
+            "url": url,
+        }
+
+    def _flush(self):
+        c = self._cur
+        self._cur = None
+        if not c:
+            return
+        add_activity(
+            c["day"], c["app"], c["title"], c["category"], c["project"],
+            c["start"], _time.time(), c["is_idle"], url=c.get("url"),
+        )
+
+    # -- control ------------------------------------------------------------
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+        if self._hook:
+            self._hook.stop()
+
+    def toggle_pause(self):
+        self.paused = not self.paused
+        if self.paused:
+            self._flush()
+        return self.paused
+
+    def _on_foreground(self):
+        self._wake.set()                    # wake the loop for instant sampling
+
+    # -- main loop ----------------------------------------------------------
+    def run(self):
+        self._hook = ForegroundHook(self._on_foreground)
+        self._hook.start()
+        while not self._stop.is_set():
+            try:
+                self._tick()
+            except Exception:
+                pass
+            self._wake.wait(POLL_INTERVAL)
+            self._wake.clear()
+        self._flush()
+
+    def _tick(self):
+        now = datetime.now()
+
+        if self.paused:
+            self._flush()
+            return
+
+        # Only track from WORK_START onward (no hard end — evening work counts).
+        if not self.ignore_hours and now.time() < WORK_START:
+            self._flush()
+            return
+
+        # Locked workstation => away immediately (not even counted as a break).
+        if _is_locked():
+            if self._cur and not self._cur["is_idle"]:
+                self._flush()
+            self._dormant = True
+            return
+
+        # Idle => record a *capped* break; beyond the cap the user is "away".
+        if _idle_seconds() >= IDLE_THRESHOLD:
+            if self._cur and not self._cur["is_idle"]:
+                self._flush()
+            if self._dormant:
+                return
+            if not (self._cur and self._cur["is_idle"]):
+                self._open("(idle)", "", "Idle", None, True)
+            elif _time.time() - self._cur["start"] >= IDLE_BREAK_CAP:
+                self._flush()
+                self._dormant = True
+            return
+
+        # Active again.
+        self._dormant = False
+
+        exe, title, hwnd = _foreground()
+        if not exe:
+            return
+        app, category, project = classify(exe, title)
+
+        key_now = (app, title, False)
+        key_cur = (
+            (self._cur["app"], self._cur["title"], self._cur["is_idle"])
+            if self._cur else None
+        )
+        day_changed = self._cur and self._cur["day"] != now.strftime("%Y-%m-%d")
+
+        if key_cur != key_now or day_changed:
+            self._flush()
+            url = None
+            if exe.lower() in BROWSER_EXES:          # exact site via UI Automation
+                url = browser_url.get_url(hwnd)
+                if url:
+                    app, category, project = classify(exe, title, url)
+            self._open(app, title, category, project, False, url)
