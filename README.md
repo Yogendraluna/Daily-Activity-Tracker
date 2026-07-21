@@ -120,3 +120,4 @@ dashboard) to have it launch automatically each time you turn on your PC.
 
 Everything runs and stays on your machine — including the AI summary, which
 uses your local LM Studio model. There are **no external network calls** at all.
+"# Daily-Activity-Tracker" 
