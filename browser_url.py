@@ -6,6 +6,13 @@ if UI Automation isn't available or the lookup fails, we simply return None and
 fall back to the window-title heuristic.
 """
 import re
+import threading
+import time as _time
+
+from applog import get_logger
+from config import URL_TIMEOUT
+
+_log = get_logger("url")
 
 _auto = None
 _available = None  # None = untried, True/False after first probe
@@ -59,6 +66,60 @@ def get_url(hwnd):
         return val or None
     except Exception:
         return None
+
+
+# --- hang guard -------------------------------------------------------------
+# `get_url` is best-effort against *exceptions*, but not against a *hang*, and a
+# hang is the dangerous case: UI Automation calls into the browser process over
+# COM, which has no timeout, so a busy or remoted browser can block the caller
+# forever. That would freeze the tracker loop permanently — the process stays
+# alive and only the activity table goes quiet.
+_COOLDOWN_BASE = 60.0        # back off this long after a hang...
+_COOLDOWN_MAX = 1800.0       # ...doubling each time, up to 30 minutes
+
+_state_lock = threading.Lock()
+_cooldown_until = 0.0
+_strikes = 0
+
+
+def get_url_safe(hwnd, timeout=None):
+    """`get_url` with a hard deadline. Returns None rather than blocking.
+
+    The lookup runs on a throwaway daemon thread; if it overruns we abandon it
+    and back off. An abandoned thread is harmless — a frozen tracker is not.
+    """
+    global _cooldown_until, _strikes
+    timeout = URL_TIMEOUT if timeout is None else timeout
+
+    with _state_lock:
+        if _time.time() < _cooldown_until:
+            return None                     # still backing off from a hang
+
+    result = [None]
+
+    def _run():
+        result[0] = get_url(hwnd)
+
+    worker = threading.Thread(target=_run, daemon=True, name="browser-url")
+    worker.start()
+    worker.join(timeout)
+
+    if worker.is_alive():
+        with _state_lock:
+            _strikes += 1
+            cooldown = min(_COOLDOWN_BASE * 2 ** (_strikes - 1), _COOLDOWN_MAX)
+            _cooldown_until = _time.time() + cooldown
+            strikes = _strikes
+        _log.warning(
+            "address-bar lookup exceeded %.1fs (strike %d) - abandoning the "
+            "call and pausing URL capture for %.0fs", timeout, strikes, cooldown)
+        return None
+
+    with _state_lock:
+        if _strikes:
+            _log.info("address-bar lookup recovered after %d strike(s)", _strikes)
+        _strikes = 0
+    return result[0]
 
 
 def domain_of(url):

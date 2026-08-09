@@ -12,18 +12,24 @@ Every native call is best-effort: a failure degrades gracefully to polling.
 """
 import ctypes
 import ctypes.wintypes as wintypes
+import sys
 import threading
 import time as _time
+import traceback
 from datetime import datetime
 
 import psutil
 import win32gui
 import win32process
 
-from config import IDLE_BREAK_CAP, IDLE_THRESHOLD, POLL_INTERVAL, WORK_START
+from applog import get_logger
+from config import (HEARTBEAT_INTERVAL, IDLE_BREAK_CAP, IDLE_THRESHOLD,
+                    POLL_INTERVAL, TRACKER_STALL_AFTER, WORK_START)
 from classifier import classify, BROWSER_EXES
 from database import add_activity
 import browser_url
+
+_log = get_logger()
 
 
 def _idle_seconds():
@@ -39,14 +45,37 @@ def _idle_seconds():
     return millis / 1000.0
 
 
+_desktop_warned = False
+
+
 def _is_locked():
-    """True when the workstation is locked (input is on the secure desktop)."""
+    """True when the workstation is locked (input is on the secure desktop).
+
+    `OpenInputDesktop` fails for reasons that are *not* a lock — most notably an
+    RDP session, where the input desktop belongs to a different session. Reading
+    that failure as "locked" is expensive: the tracker then records nothing at
+    all, not even idle, for as long as the condition lasts. So an ambiguous
+    failure is reported as *unlocked* and left to idle detection, which already
+    handles genuine absence (a locked machine produces no input, so it becomes
+    idle and then dormant within IDLE_BREAK_CAP).
+    """
+    global _desktop_warned
     try:
         user32 = ctypes.windll.user32
         MAXIMUM_ALLOWED = 0x02000000
         hdesk = user32.OpenInputDesktop(0, False, MAXIMUM_ALLOWED)
         if not hdesk:
-            return True                     # can't open input desktop => locked
+            err = ctypes.GetLastError()
+            if not _desktop_warned:
+                _desktop_warned = True
+                _log.warning(
+                    "OpenInputDesktop failed (WinError %s) - cannot read lock "
+                    "state, likely a remote/disconnected session. Treating as "
+                    "unlocked and relying on idle detection.", err)
+            return False
+        if _desktop_warned:
+            _desktop_warned = False
+            _log.info("OpenInputDesktop working again - lock state readable")
         UOI_NAME = 2
         buf = ctypes.create_unicode_buffer(256)
         needed = wintypes.DWORD()
@@ -137,6 +166,57 @@ class ForegroundHook(threading.Thread):
                 pass
 
 
+def _stack_of(thread):
+    """The current stack of a live thread, as text."""
+    frame = sys._current_frames().get(thread.ident)
+    if frame is None:
+        return "<thread has no frame>"
+    return "".join(traceback.format_stack(frame))
+
+
+class _Watchdog(threading.Thread):
+    """Notices when the tracker loop stops ticking.
+
+    A hung native call freezes `Tracker.run()` without raising, and that failure
+    is invisible from outside: the process stays up, the scheduler keeps firing
+    reports on time, and only the activity table goes quiet. This makes the stall
+    loud, and dumps the tracker's stack so the hang site is known rather than
+    guessed. It deliberately does not try to kill the thread — a hung thread
+    cannot be killed in Python — the guards upstream are what prevent the hang.
+    """
+
+    CHECK_INTERVAL = 30.0
+
+    def __init__(self, tracker):
+        super().__init__(daemon=True, name="tracker-watchdog")
+        self._tracker = tracker
+        self._stop = threading.Event()
+        self._reported = False
+
+    def stop(self):
+        self._stop.set()
+
+    def run(self):
+        while not self._stop.wait(self.CHECK_INTERVAL):
+            t = self._tracker
+            if t.paused or not t.is_alive():
+                continue
+            silent = _time.time() - t.last_tick
+            if silent < TRACKER_STALL_AFTER:
+                if self._reported:
+                    self._reported = False
+                    _log.info("tracker loop resumed after a stall")
+                continue
+            if self._reported:
+                continue                    # one report per stall, not per check
+            self._reported = True
+            _log.error(
+                "STALLED: tracker loop has not completed a tick in %.0fs "
+                "(poll interval %ss) - activity is no longer being recorded",
+                silent, POLL_INTERVAL)
+            _log.error("tracker thread stack at stall:\n%s", _stack_of(t))
+
+
 # Set to the running Tracker so other modules can read the in-progress session.
 INSTANCE = None
 
@@ -158,6 +238,10 @@ class Tracker(threading.Thread):
         self._cur = None                    # current open session or None
         self._dormant = False               # True while "away" (idle-capped/locked)
         self._hook = None
+        self._watchdog = None
+        self.last_tick = _time.time()       # read by the watchdog
+        self._written = 0                   # sessions written since start
+        self._last_beat = _time.time()
         global INSTANCE
         INSTANCE = self
 
@@ -189,6 +273,7 @@ class Tracker(threading.Thread):
             c["day"], c["app"], c["title"], c["category"], c["project"],
             c["start"], _time.time(), c["is_idle"], url=c.get("url"),
         )
+        self._written += 1
 
     # -- control ------------------------------------------------------------
     def stop(self):
@@ -196,6 +281,8 @@ class Tracker(threading.Thread):
         self._wake.set()
         if self._hook:
             self._hook.stop()
+        if self._watchdog:
+            self._watchdog.stop()
 
     def toggle_pause(self):
         self.paused = not self.paused
@@ -208,16 +295,37 @@ class Tracker(threading.Thread):
 
     # -- main loop ----------------------------------------------------------
     def run(self):
+        _log.info("tracker started (poll=%ss, idle=%ss, work start %s)",
+                  POLL_INTERVAL, IDLE_THRESHOLD, WORK_START.strftime("%H:%M"))
         self._hook = ForegroundHook(self._on_foreground)
         self._hook.start()
+        self._watchdog = _Watchdog(self)
+        self._watchdog.start()
         while not self._stop.is_set():
             try:
                 self._tick()
             except Exception:
-                pass
+                # Never let one bad tick kill the loop, but never lose it either
+                # — a silently swallowed error here is what makes a degraded
+                # tracker impossible to diagnose after the fact.
+                _log.exception("tick failed")
+            self.last_tick = _time.time()
+            self._heartbeat()
             self._wake.wait(POLL_INTERVAL)
             self._wake.clear()
         self._flush()
+        _log.info("tracker stopped (%d sessions written this run)", self._written)
+
+    def _heartbeat(self):
+        """Periodic proof-of-life, so a quiet day can be told apart from a dead
+        tracker without having to reconstruct it from the database afterwards."""
+        now = _time.time()
+        if now - self._last_beat < HEARTBEAT_INTERVAL:
+            return
+        self._last_beat = now
+        _log.info("heartbeat: %d sessions written, paused=%s dormant=%s current=%s",
+                  self._written, self.paused, self._dormant,
+                  self._cur["app"] if self._cur else "-")
 
     def _tick(self):
         now = datetime.now()
@@ -270,7 +378,7 @@ class Tracker(threading.Thread):
             self._flush()
             url = None
             if exe.lower() in BROWSER_EXES:          # exact site via UI Automation
-                url = browser_url.get_url(hwnd)
+                url = browser_url.get_url_safe(hwnd)
                 if url:
                     app, category, project = classify(exe, title, url)
             self._open(app, title, category, project, False, url)

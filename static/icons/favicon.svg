@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Daily Activity Tracker">
+    <!-- Same mark as the in-app logo: the activity pulse on a rounded accent
+         tile. Geometry is the #i-activity path scaled from the 24px sprite
+         viewBox to 32px (x1.333), so the favicon and the sidebar logo are the
+         same drawing rather than two things that merely look alike. -->
+    <defs>
+        <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#4ADE80"/>
+            <stop offset="1" stop-color="#2F9E5C"/>
+        </linearGradient>
+    </defs>
+    <rect width="32" height="32" rx="8" fill="url(#tile)"/>
+    <path d="M4 16h5.33l4-10.67 5.33 21.33 4-10.67H28"
+          fill="none" stroke="#0A0A0A" stroke-width="2.8"
+          stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

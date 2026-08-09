@@ -3,27 +3,115 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark">
     <title>Daily Activity Tracker</title>
+    <!-- SVG first (crisp at any tab size and re-tinted at runtime to match the
+         album accent); the raster files are fallbacks for anything that will
+         not take an SVG icon. -->
+    <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg">
+    <link rel="alternate icon" type="image/png" sizes="32x32" href="/static/icons/favicon.png">
+    <link rel="alternate icon" type="image/x-icon" href="/static/icons/favicon.ico">
+    <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+    <link rel="preload" as="font" type="font/woff2" href="/static/fonts/FiraSans-400.woff2" crossorigin>
+    <link rel="preload" as="font" type="font/woff2" href="/static/fonts/FiraCode-400.woff2" crossorigin>
+    <link rel="stylesheet" href="/static/fonts/fonts.css">
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+
+<!-- ===================================================================== -->
+<!-- Icon sprite. One definition per glyph, referenced with <use>. Stroked  -->
+<!-- with currentColor so every icon inherits its container's colour and    -->
+<!-- state without a second asset.                                          -->
+<!-- ===================================================================== -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M12 14 15.5 9"/><circle cx="12" cy="14" r="8.5"/><path d="M3.5 14h2M18.5 14h2M12 5.5v2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v6M15 3v6M6.5 9h11v3a5.5 5.5 0 0 1-11 0zM12 17.5V21"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9.5 3h5M10.5 3v6.2L5 18.5A2 2 0 0 0 6.7 21.5h10.6A2 2 0 0 0 19 18.5L13.5 9.2V3"/><path d="M7.5 15h9"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5l12 7.5-12 7.5z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1 2 2 0 1 1-4 0 1.6 1.6 0 0 0-2.7-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3 15a2 2 0 1 1 0-4 1.6 1.6 0 0 0 1.1-2.7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 9.6 4.4a2 2 0 1 1 4 0A1.6 1.6 0 0 0 16.3 5.5l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.6 1.6 0 0 0 20.4 11a2 2 0 1 1 0 4z"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z"/><path d="M18.5 16.5l.7 1.9 1.8.6-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.6z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-13.7-5.3L3 9"/><path d="M4 13a8 8 0 0 0 13.7 5.3L21 15"/><path d="M3 4v5h5M21 20v-5h-5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.2 2"/></symbol>
+    <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 10h1.6a2.4 2.4 0 0 1 0 4.8H17M6 3v2.5M10 3v2.5M14 3v2.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.7l2 2.5h7.3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M7 6.8h.01M9.6 6.8h.01"/></symbol>
+    <symbol id="i-chevL" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol>
+    <symbol id="i-chevR" viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M16.4 3.9a2 2 0 0 1 2.8 2.8L7.5 18.4l-3.7 1 1-3.7z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6.5h16M9.5 6.5V4.8a1.3 1.3 0 0 1 1.3-1.3h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7"/><path d="M6.5 6.5 7.4 19a1.6 1.6 0 0 0 1.6 1.5h6a1.6 1.6 0 0 0 1.6-1.5l.9-12.5"/><path d="M10.5 10.5v6M13.5 10.5v6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19 7"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12M4 6.5h.01M4 12h.01M4 17.5h.01"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.4"/><rect x="13" y="4" width="7" height="7" rx="1.4"/><rect x="4" y="13" width="7" height="7" rx="1.4"/><rect x="13" y="13" width="7" height="7" rx="1.4"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 10v3.5M9.5 2.5h5M19 7l1.5-1.5"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M20.5 12.5h-5l-1.5 3h-4l-1.5-3h-5"/><path d="M6.2 4.5h11.6l2.7 8v5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-5z"/></symbol>
+    <symbol id="i-pie" viewBox="0 0 24 24"><path d="M12 3.5v8.5h8.5A8.5 8.5 0 0 0 12 3.5z"/><path d="M20.2 15.5A8.5 8.5 0 1 1 9 3.8"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18.5" r="1.4"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 11a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4"/><path d="M10 13a4.5 4.5 0 0 0 6.4 0l3-3A4.5 4.5 0 0 0 13 3.6L11.6 5"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16.5 4.8a3.5 3.5 0 0 1 0 6.4M18 20a6.5 6.5 0 0 0-2.4-5"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13.5 2.5 4 14h7l-.5 7.5L20 10h-7z"/></symbol>
+    <symbol id="i-skip-back" viewBox="0 0 24 24"><path d="M18 5.5v13L9 12z"/><path d="M6 5.5v13"/></symbol>
+    <symbol id="i-skip-fwd" viewBox="0 0 24 24"><path d="M6 5.5v13L15 12z"/><path d="M18 5.5v13"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+</defs></svg>
+
 <div class="app">
-    <!-- Sidebar -->
+    <!-- ===================== Sidebar ===================== -->
     <aside class="sidebar">
-        <div class="logo"><span class="mark">◑</span> Activity Tracker</div>
-        <nav class="nav">
-            <button class="navitem active" data-tab="today"><img class="ico-img" src="/static/icons/today.png" alt=""> Today</button>
-            <button class="navitem" data-tab="reports"><img class="ico-img" src="/static/icons/reports.png" alt=""> Reports</button>
-            <button class="navitem" data-tab="meetings"><img class="ico-img" src="/static/icons/meetings.png" alt=""> Meetings</button>
-            <button class="navitem" data-tab="plugins"><img class="ico-img" src="/static/icons/plugins.png" alt=""> Plugins</button>
-            <button class="navitem" data-tab="test"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="9.5" y="2.6" width="5" height="2.2" rx="1.1" fill="#3d424b"/><polygon points="10.3,4.8 13.7,4.8 19,18.7 5,18.7" fill="#3d424b"/><rect x="5" y="18.2" width="14" height="2.2" rx="1.1" fill="#3d424b"/><circle cx="10.4" cy="14.2" r="1.05" fill="#fff"/><circle cx="13.6" cy="16" r=".9" fill="#fff"/></svg> Test</button>
+        <div class="logo">
+            <span class="mark"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg></span>
+            <span>Activity Tracker<span class="logo-sub">local · private</span></span>
+        </div>
+        <nav class="nav" aria-label="Sections">
+            <!-- aria-label is set explicitly: the <span> is hidden on narrow
+                 viewports, which would otherwise leave an unnamed icon button. -->
+            <button class="navitem active" data-tab="today" aria-label="Today"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg> <span>Today</span></button>
+            <button class="navitem" data-tab="reports" aria-label="Reports"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg> <span>Reports</span></button>
+            <button class="navitem" data-tab="meetings" aria-label="Meetings"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg> <span>Meetings</span></button>
+            <button class="navitem" data-tab="plugins" aria-label="Plugins"><svg class="ic" aria-hidden="true"><use href="#i-plug"/></svg> <span>Plugins</span></button>
+            <button class="navitem" data-tab="test" aria-label="Test"><svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg> <span>Test</span></button>
         </nav>
+        <!-- Now playing. Hidden until the Windows media session reports a track;
+             its cover art also drives the accent colour for the whole UI. -->
+        <div id="player" class="player" hidden aria-label="Now playing">
+            <div class="pl-head">
+                <div class="pl-art">
+                    <img id="plArt" alt="" width="46" height="46">
+                    <span class="pl-eq" id="plEq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                </div>
+                <div class="pl-meta">
+                    <div class="pl-title" id="plTitle">—</div>
+                    <div class="pl-artist" id="plArtist">—</div>
+                </div>
+            </div>
+            <div class="pl-progress">
+                <div class="pl-bar"><div class="pl-bar-fill" id="plBar"></div></div>
+                <div class="pl-times"><span id="plPos">0:00</span><span id="plDur">0:00</span></div>
+            </div>
+            <div class="pl-ctrls">
+                <button class="pl-btn" id="plPrev" aria-label="Previous track">
+                    <svg class="ic" aria-hidden="true"><use href="#i-skip-back"/></svg></button>
+                <button class="pl-btn pl-main" id="plPlay" aria-label="Play or pause">
+                    <svg class="ic" aria-hidden="true"><use href="#i-play"/></svg></button>
+                <button class="pl-btn" id="plNext" aria-label="Next track">
+                    <svg class="ic" aria-hidden="true"><use href="#i-skip-fwd"/></svg></button>
+            </div>
+        </div>
+
         <div class="side-foot">
-            <div id="lmStatus" class="lm"><span class="dot off"></span> LM Studio<br><span class="lm-model">checking…</span></div>
+            <div id="lmStatus" class="lm"><span class="dot off"></span><span class="lm-txt">LM Studio<span class="lm-model">checking…</span></span></div>
         </div>
     </aside>
 
-    <!-- Main -->
+    <!-- ===================== Main ===================== -->
     <div class="main">
         <header class="top">
             <div>
@@ -31,43 +119,64 @@
                 <div id="subtitle" class="muted small">loading…</div>
             </div>
             <div class="actions">
-                <button id="pauseBtn" class="btn" title="Pause / resume tracking">⏸ Pause</button>
-                <button id="autostartBtn" class="btn" title="Run on Windows login">⚙ Autostart</button>
-                <button id="genBtn" class="btn primary" title="Generate today's report now">✦ Generate Report</button>
+                <button id="pauseBtn" class="btn" title="Pause / resume tracking">
+                    <svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg> <span>Pause</span></button>
+                <button id="autostartBtn" class="btn" title="Run on Windows login">
+                    <svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg> <span>Autostart</span></button>
+                <button id="genBtn" class="btn primary" title="Generate today's report now">
+                    <svg class="ic" aria-hidden="true"><use href="#i-sparkle"/></svg> <span>Generate Report</span></button>
             </div>
         </header>
 
         <div class="content">
-            <!-- TODAY -->
+            <!-- ===================== TODAY ===================== -->
             <section id="tab-today" class="tabpane active">
                 <div class="stat-row">
-                    <div class="stat"><span class="stat-label">Active time</span><span id="stTotal" class="stat-val">–</span></div>
-                    <div class="stat"><span class="stat-label">Idle / breaks</span><span id="stIdle" class="stat-val">–</span></div>
-                    <div class="stat"><span class="stat-label">Projects touched</span><span id="stProj" class="stat-val">–</span></div>
-                    <div class="stat"><span class="stat-label">Apps used</span><span id="stApps" class="stat-val">–</span></div>
+                    <div class="stat reveal" style="--i:0">
+                        <span class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg> Active time</span>
+                        <span id="stTotal" class="stat-val">–</span></div>
+                    <div class="stat reveal" style="--i:1">
+                        <span class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-coffee"/></svg> Idle / breaks</span>
+                        <span id="stIdle" class="stat-val">–</span></div>
+                    <div class="stat reveal" style="--i:2">
+                        <span class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg> Projects touched</span>
+                        <span id="stProj" class="stat-val">–</span></div>
+                    <div class="stat reveal" style="--i:3">
+                        <span class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg> Apps used</span>
+                        <span id="stApps" class="stat-val">–</span></div>
+                </div>
+
+                <!-- Day strip: the whole working day as one band. -->
+                <div class="card reveal" style="--i:4">
+                    <div class="card-head">
+                        <div class="card-title"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg><h3>Your day at a glance</h3></div>
+                        <button id="refreshBtn" class="btn ghost small">
+                            <svg class="ic ic-sm" aria-hidden="true"><use href="#i-refresh"/></svg> Refresh</button>
+                    </div>
+                    <div id="dayStrip" class="daystrip"></div>
                 </div>
 
                 <div class="grid2">
-                    <div class="card">
-                        <h3>Time by category</h3>
-                        <div id="catBars" class="bars"></div>
+                    <div class="card reveal" style="--i:5">
+                        <div class="card-title" style="margin-bottom:14px">
+                            <svg class="ic" aria-hidden="true"><use href="#i-pie"/></svg><h3>Time by category</h3></div>
+                        <div id="catChart"></div>
                     </div>
-                    <div class="card">
-                        <h3>Projects &amp; files</h3>
+                    <div class="card reveal" style="--i:6">
+                        <div class="card-title" style="margin-bottom:14px">
+                            <svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><h3>Projects &amp; files</h3></div>
                         <div id="projList" class="projlist"></div>
                     </div>
                 </div>
 
-                <div class="card">
-                    <div class="card-head">
-                        <h3>Activity timeline</h3>
-                        <button id="refreshBtn" class="btn ghost small">↻ Refresh</button>
-                    </div>
+                <div class="card reveal" style="--i:7">
+                    <div class="card-title" style="margin-bottom:14px">
+                        <svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><h3>Activity timeline</h3></div>
                     <div id="timeline" class="timeline"></div>
                 </div>
             </section>
 
-            <!-- REPORTS -->
+            <!-- ===================== REPORTS ===================== -->
             <section id="tab-reports" class="tabpane">
                 <div class="reports-layout">
                     <aside class="report-days">
@@ -84,20 +193,25 @@
                             <div class="report-nav">
                                 <div class="datepick">
                                     <button id="dpBtn" type="button" class="dp-btn">
+                                        <svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg>
                                         <span id="dpLabel">—</span>
                                     </button>
                                     <div id="dpPop" class="dp-pop" hidden>
                                         <div class="dp-top">
-                                            <button id="dpPrevM" type="button" class="dp-nav" title="Previous month">‹</button>
+                                            <button id="dpPrevM" type="button" class="dp-nav" title="Previous month" aria-label="Previous month">
+                                                <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevL"/></svg></button>
                                             <span id="dpTitle" class="dp-title"></span>
-                                            <button id="dpNextM" type="button" class="dp-nav" title="Next month">›</button>
+                                            <button id="dpNextM" type="button" class="dp-nav" title="Next month" aria-label="Next month">
+                                                <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevR"/></svg></button>
                                         </div>
                                         <div class="dp-week"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div>
                                         <div id="dpGrid" class="dp-days"></div>
                                     </div>
                                 </div>
-                                <button id="rPrev" class="btn small" title="Previous day">‹</button>
-                                <button id="rNext" class="btn small" title="Next day">›</button>
+                                <button id="rPrev" class="btn small" title="Previous day" aria-label="Previous day">
+                                    <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevL"/></svg></button>
+                                <button id="rNext" class="btn small" title="Next day" aria-label="Next day">
+                                    <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevR"/></svg></button>
                             </div>
                         </div>
 
@@ -106,12 +220,15 @@
                         <div class="card">
                             <div class="card-head">
                                 <div>
-                                    <h3 style="margin-bottom:2px">Work Done</h3>
+                                    <div class="card-title" style="margin-bottom:2px">
+                                        <svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><h3>Work Done</h3></div>
                                     <p class="muted small">AI-generated summary of your work. You can edit tasks.</p>
                                 </div>
                                 <div class="wd-actions">
-                                    <button id="rAddTask" class="btn small">+ Add Task</button>
-                                    <button id="rRegen" class="btn small">✦ Regenerate with AI</button>
+                                    <button id="rAddTask" class="btn small">
+                                        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"/></svg> Add Task</button>
+                                    <button id="rRegen" class="btn small">
+                                        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-sparkle"/></svg> Regenerate with AI</button>
                                 </div>
                             </div>
                             <div id="workTable" class="work-table"></div>
@@ -119,15 +236,18 @@
 
                         <div class="grid2">
                             <div class="card">
-                                <h3>Time Breakdown</h3>
+                                <div class="card-title" style="margin-bottom:14px">
+                                    <svg class="ic" aria-hidden="true"><use href="#i-pie"/></svg><h3>Time Breakdown</h3></div>
                                 <div id="rBreakdown" class="breakdown"></div>
                             </div>
                             <div class="card">
                                 <div class="card-head">
-                                    <h3>Todos</h3>
+                                    <div class="card-title">
+                                        <svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><h3>Todos</h3></div>
                                     <div class="td-head-right">
                                         <span id="rTodoCount" class="muted small"></span>
-                                        <button id="rAddTodo" class="btn small">+ Add Todo</button>
+                                        <button id="rAddTodo" class="btn small">
+                                            <svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"/></svg> Add Todo</button>
                                     </div>
                                 </div>
                                 <div id="rTodos" class="todos"></div>
@@ -135,31 +255,38 @@
                         </div>
 
                         <div class="card">
-                            <h3>AI Notes</h3>
-                            <div id="rNotes" class="muted">—</div>
+                            <div class="card-title" style="margin-bottom:12px">
+                                <svg class="ic" aria-hidden="true"><use href="#i-sparkle"/></svg><h3>AI Notes</h3></div>
+                            <div id="rNotes" class="notes-body">—</div>
                         </div>
                     </div>
                 </div>
             </section>
 
-            <!-- MEETINGS -->
+            <!-- ===================== MEETINGS ===================== -->
             <section id="tab-meetings" class="tabpane">
                 <div class="mt-layout">
                     <aside class="mt-side">
-                        <div class="mt-search"><span class="mt-search-ic">⌕</span><input id="mtSearch" type="text" placeholder="Search meetings…" autocomplete="off"></div>
+                        <div class="mt-search">
+                            <svg class="ic mt-search-ic" aria-hidden="true"><use href="#i-search"/></svg>
+                            <input id="mtSearch" type="text" placeholder="Search meetings…" autocomplete="off" aria-label="Search meetings">
+                        </div>
                         <div id="mtFilters" class="mt-filters"></div>
                         <div class="mt-cals">
                             <div class="mt-cals-title">Calendars</div>
                             <div id="mtCalList" class="mt-cal-list"></div>
-                            <button id="mtConnect" class="btn small" style="width:100%;margin-top:8px">+ Connect Calendar</button>
+                            <button id="mtConnect" class="btn small" style="width:100%;margin-top:8px">
+                                <svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"/></svg> Connect Calendar</button>
                         </div>
                     </aside>
                     <div class="mt-main">
                         <div class="mt-toolbar">
                             <div id="mtRange" class="mt-range muted small">—</div>
                             <div class="mt-viewtoggle">
-                                <button class="mt-vt active" data-view="agenda">☰ Agenda</button>
-                                <button class="mt-vt" data-view="calendar">▦ Calendar</button>
+                                <button class="mt-vt active" data-view="agenda">
+                                    <svg class="ic ic-sm" aria-hidden="true"><use href="#i-list"/></svg> Agenda</button>
+                                <button class="mt-vt" data-view="calendar">
+                                    <svg class="ic ic-sm" aria-hidden="true"><use href="#i-grid"/></svg> Calendar</button>
                             </div>
                         </div>
                         <div id="mtAgenda" class="mt-agenda"></div>
@@ -168,21 +295,27 @@
                 </div>
             </section>
 
-            <!-- TEST -->
+            <!-- ===================== TEST ===================== -->
             <section id="tab-test" class="tabpane">
                 <div class="card">
-                    <h3>🧪 Test tools</h3>
+                    <div class="card-title" style="margin-bottom:6px">
+                        <svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg><h3>Test tools</h3></div>
                     <p class="muted small" style="margin-bottom:16px">
                         Try the app without waiting for real activity or the 6:30&nbsp;PM report.
                         These only affect test data — safe to use anytime.
                     </p>
                     <div id="testState" class="test-state"></div>
                     <div class="test-actions">
-                        <button id="tSeed" class="btn primary">➕ Seed sample activity</button>
-                        <button id="tReport" class="btn">✦ Generate report now</button>
-                        <button id="tUpgrade" class="btn">⭑ Run AI upgrade pass</button>
-                        <button id="tHours" class="btn">⏱ Track regardless of hours</button>
-                        <button id="tClear" class="btn danger-btn">🗑 Clear today’s data</button>
+                        <button id="tSeed" class="btn primary">
+                            <svg class="ic" aria-hidden="true"><use href="#i-database"/></svg> Seed sample activity</button>
+                        <button id="tReport" class="btn">
+                            <svg class="ic" aria-hidden="true"><use href="#i-sparkle"/></svg> Generate report now</button>
+                        <button id="tUpgrade" class="btn">
+                            <svg class="ic" aria-hidden="true"><use href="#i-zap"/></svg> Run AI upgrade pass</button>
+                        <button id="tHours" class="btn">
+                            <svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg> Track regardless of hours</button>
+                        <button id="tClear" class="btn danger-btn">
+                            <svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg> Clear today's data</button>
                     </div>
                     <div class="test-guide">
                         <h4>Suggested 2-minute test</h4>
@@ -197,7 +330,7 @@
                 </div>
             </section>
 
-            <!-- PLUGINS -->
+            <!-- ===================== PLUGINS ===================== -->
             <section id="tab-plugins" class="tabpane">
                 <div class="plugins-head">
                     <h2>Plugins</h2>
@@ -210,11 +343,12 @@
 </div>
 
 <!-- Reusable input modal (Add Task / Add Todo) -->
-<div id="modal" class="modal-overlay" hidden>
+<div id="modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-box">
         <div class="modal-head">
             <h3 id="modalTitle">Add Task</h3>
-            <button id="modalClose" class="modal-x" type="button">✕</button>
+            <button id="modalClose" class="modal-x" type="button" aria-label="Close">
+                <svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>
         <label id="modalLabel" class="modal-label" for="modalInput">Task name</label>
         <input id="modalInput" class="modal-input" type="text" placeholder="Enter what you worked on…" autocomplete="off">
@@ -222,7 +356,8 @@
             <label class="modal-label" style="margin-top:16px">Sub-tasks <span class="muted">(optional)</span></label>
             <p class="muted small" style="margin:-2px 0 8px">Break down your task into smaller steps.</p>
             <div id="subList" class="sub-list"></div>
-            <button id="subAdd" type="button" class="sub-add">＋ Add sub-task</button>
+            <button id="subAdd" type="button" class="sub-add">
+                <svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"/></svg> Add sub-task</button>
         </div>
         <div class="modal-actions">
             <button id="modalCancel" class="btn" type="button">Cancel</button>

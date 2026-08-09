@@ -9,12 +9,15 @@ import time
 import webbrowser
 
 import server
+from applog import get_logger
 from config import APP_NAME, DASHBOARD_URL
 from database import backup_database, init_db
 from scheduler import Scheduler
 from summarizer import generate_report
 from tracker import Tracker
 import autostart
+
+_log = get_logger("app")
 
 # Held for the whole process lifetime so the OS keeps the single-instance lock.
 _instance_mutex = None
@@ -39,14 +42,41 @@ def _acquire_single_instance():
         return True
 
 
-def _make_icon_image():
+def _make_icon_image(px=64):
+    """The app mark: activity pulse on a rounded accent tile.
+
+    Same geometry as static/icons/favicon.svg and the sidebar logo, so the tray,
+    the browser tab and the UI all show one icon. Drawn at 4x and downsampled
+    because Pillow does not antialias shapes.
+    """
     from PIL import Image, ImageDraw
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+
+    S, n = 4, px * 4
+    top, bot, glyph = (0x4A, 0xDE, 0x80), (0x2F, 0x9E, 0x5C), (0x0A, 0x0A, 0x0A)
+
+    grad = Image.new("RGB", (n, n))
+    gd = ImageDraw.Draw(grad)
+    for i in range(n * 2):                       # diagonal accent gradient
+        t = i / (n * 2 - 1)
+        gd.line([(i, 0), (0, i)],
+                fill=tuple(round(top[k] + (bot[k] - top[k]) * t) for k in range(3)))
+
+    mask = Image.new("L", (n, n), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, n - 1, n - 1],
+                                           radius=int(8 / 32 * n), fill=255)
+    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    img.paste(grad, (0, 0), mask)
+
+    # the #i-activity path, in the same 32-unit space as the favicon
+    pts = [(x / 32 * n, y / 32 * n) for x, y in
+           ((4, 16), (9.33, 16), (13.33, 5.33), (18.67, 26.67), (22.67, 16), (28, 16))]
     d = ImageDraw.Draw(img)
-    d.ellipse((6, 6, 58, 58), fill=(124, 156, 255, 255))
-    d.pieslice((6, 6, 58, 58), 90, 270, fill=(88, 214, 160, 255))
-    d.ellipse((22, 22, 42, 42), fill=(14, 17, 22, 255))
-    return img
+    w = int(2.8 / 32 * n)
+    d.line(pts, fill=glyph, width=w, joint="curve")
+    for x, y in (pts[0], pts[-1]):               # round the end caps
+        d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=glyph)
+
+    return img.resize((px, px), Image.LANCZOS)
 
 
 def _open_dashboard():
@@ -82,6 +112,11 @@ def main():
         import pystray
         from pystray import MenuItem as Item, Menu
     except Exception as e:
+        # Under pythonw this print goes nowhere, which is why a missing pystray
+        # looked like "the tray icon just doesn't appear" with no explanation.
+        _log.warning("tray unavailable (%s) - running headless, so there is no "
+                     "tray icon and no Quit menu. Install pystray to get it "
+                     "back. Dashboard: %s", e, DASHBOARD_URL)
         print(f"[app] tray unavailable ({e}); running headless. "
               f"Dashboard: {DASHBOARD_URL}")
         try:
@@ -136,4 +171,14 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    _log.info("starting %s (%s)", APP_NAME, sys.executable)
+    try:
+        main()
+    except SystemExit:                  # the single-instance early exit
+        raise
+    except Exception:
+        # Under pythonw there is no console, so an unhandled crash here leaves
+        # no trace at all - the launcher window flashes and nothing happens,
+        # which is impossible to diagnose after the fact. Record it instead.
+        _log.exception("app failed to start")
+        raise

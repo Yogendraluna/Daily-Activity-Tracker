@@ -59,6 +59,25 @@ IDLE_THRESHOLD = _env_int("AI_TODO_IDLE_THRESHOLD", 180)      # 3 minutes
 IDLE_BREAK_CAP = _env_int("AI_TODO_IDLE_CAP", 1800)          # 30 minutes
 
 # ---------------------------------------------------------------------------
+# Tracker robustness
+#
+# The tracker thread lives for the whole (multi-day) uptime of the process, so
+# any call that can block forever will eventually freeze it. These bound the
+# damage — see data/tracker.log for what actually happened.
+# ---------------------------------------------------------------------------
+# Hard deadline for one browser address-bar lookup. UI Automation talks COM to
+# the browser process and has no timeout of its own; a busy or remoted browser
+# can block the caller indefinitely.
+URL_TIMEOUT = _env_int("AI_TODO_URL_TIMEOUT", 3)
+
+# The watchdog complains once the tracker loop has gone this long without
+# completing a tick. Must be comfortably above POLL_INTERVAL.
+TRACKER_STALL_AFTER = _env_int("AI_TODO_STALL_AFTER", 120)
+
+# How often the tracker writes a "still alive" line to the log.
+HEARTBEAT_INTERVAL = _env_int("AI_TODO_HEARTBEAT", 900)      # 15 minutes
+
+# ---------------------------------------------------------------------------
 # Dashboard server
 # ---------------------------------------------------------------------------
 HOST = "127.0.0.1"

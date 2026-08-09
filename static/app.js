@@ -9,6 +9,261 @@ const esc = (s) => (s || "").replace(/[&<>"]/g, c =>
 // Only allow http(s) links through to an href — blocks javascript:/data: schemes.
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
 
+// ---- icons ------------------------------------------------------------------
+// One <use> reference into the sprite in index.html. Icons inherit currentColor,
+// so a button's hover/active state recolours its icon for free.
+const icon = (name, cls = "") =>
+    `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+
+// ---- category colours -------------------------------------------------------
+// Categories come from classifier.py and are open-ended ("3D / Modeling",
+// "Video / Editing", …), so match on prefix and fall back to a stable hash
+// rather than assuming a fixed list.
+const CAT_COLORS = [
+    [/^cod/i,                                "--c-code"],
+    [/^game/i,                               "--c-game"],
+    [/^brows|^google|^github|^stack|^reddit|^article|^artstation/i, "--c-web"],
+    [/^ai |^chatgpt|^claude|^gemini/i,       "--c-ai"],
+    [/^comm/i,                               "--c-comm"],
+    [/^2d|^design/i,                         "--c-design"],
+    [/^3d/i,                                 "--c-3d"],
+    [/^video|^music|^youtube|^record/i,      "--c-media"],
+    [/^doc|^note/i,                          "--c-docs"],
+    [/^idle/i,                               "--c-idle"],
+    [/^system/i,                             "--c-sys"],
+];
+const CAT_PALETTE = ["--c-code", "--c-web", "--c-ai", "--c-comm", "--c-design",
+                     "--c-3d", "--c-media", "--c-game", "--c-docs", "--c-sys"];
+
+function catVar(label) {
+    const s = (label || "").trim();
+    for (const [re, v] of CAT_COLORS) if (re.test(s)) return v;
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return CAT_PALETTE[h % CAT_PALETTE.length];
+}
+
+// The semantic map groups by family ("Coding" and "Game Dev" are both code-ish),
+// which is fine for a dot but wrong for a chart: two slices sharing one colour
+// are indistinguishable. So colours are assigned per dataset — the preferred
+// hue when it is still free, otherwise the next unused one. "Coding" stays green
+// while every other category in the same chart stays visually distinct.
+let CAT_ASSIGN = new Map();
+
+function assignCategoryColors(labels) {
+    const used = new Set(), m = new Map();
+    for (const l of labels) {                       // pass 1: preferred hue
+        if (m.has(l)) continue;
+        if (/^idle/i.test(l)) { m.set(l, "--c-idle"); continue; }
+        const pref = catVar(l);
+        if (!used.has(pref)) { m.set(l, pref); used.add(pref); }
+    }
+    for (const l of labels) {                       // pass 2: next free hue
+        if (m.has(l)) continue;
+        const free = CAT_PALETTE.find(p => !used.has(p)) || CAT_PALETTE[m.size % CAT_PALETTE.length];
+        m.set(l, free); used.add(free);
+    }
+    CAT_ASSIGN = m;
+    return m;
+}
+
+const catColor = (label) => `var(${CAT_ASSIGN.get(label) || catVar(label)})`;
+
+// ---- micro-interactions -----------------------------------------------------
+// Shared helpers used across the dashboard. All of them no-op when the user has
+// asked the OS to reduce motion.
+const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+/* Cursor spotlight: cards get --mx/--my so a soft pool of the accent tracks the
+   pointer. Reads are batched into one rAF frame to avoid layout thrash. */
+(function spotlight() {
+    let pending = null;
+    document.addEventListener("pointermove", (e) => {
+        if (REDUCED.matches) return;
+        const card = e.target.closest && e.target.closest(".card, .stat, .mt-card, .pg-card");
+        if (!card) return;
+        pending = { card, x: e.clientX, y: e.clientY };
+        requestAnimationFrame(() => {
+            if (!pending) return;
+            const { card, x, y } = pending;
+            pending = null;
+            const r = card.getBoundingClientRect();
+            card.style.setProperty("--mx", `${x - r.left}px`);
+            card.style.setProperty("--my", `${y - r.top}px`);
+        });
+    }, { passive: true });
+})();
+
+/* Embers: a slow updraft of motes behind the UI, coloured by --accent so they
+   burn in whatever hue the current album art produced.
+
+   Each mote gets its own size, lane, drift, speed and phase, so the field never
+   reads as a repeating pattern. Everything after creation is CSS — no JS runs
+   per frame, which matters for a dashboard that stays open all day. */
+(function embers() {
+    if (REDUCED.matches) return;                  // nothing to build at all
+
+    const ALT_SHARE = 0.32;                       // fraction burning in --ember-b
+
+    // Three depth planes. Distant motes are many, tiny, slow and dim; near ones
+    // are few, large, fast and defocused. Populating the planes separately (not
+    // one random size range) is what gives the field readable depth.
+    // `sway` is a half-amplitude (the mote travels -sway .. +sway), and `swayT`
+    // / `glowT` are periods in seconds. Keeping those periods unrelated to the
+    // rise duration is what stops the combined path from ever looking like a
+    // repeating loop.
+    // Sizes and opacities are deliberately well above "tasteful": at 2px / 0.23
+    // the motes measured out as literally imperceptible, and only ~21% of this
+    // dashboard's background is even exposed (cards cover the rest), so the
+    // effect has to be strong in the gaps to register at all.
+    const PLANES = [
+        { cls: "far",  n: 24, size: [1.8, 3.0],  dur: [38, 62], opacity: [.30, .48],
+          glow: [2.4, 3.6], sway: [8, 20],  swayT: [7, 12],   glowT: [3, 5] },
+        { cls: "",     n: 18, size: [3.2, 5.4],  dur: [20, 36], opacity: [.50, .72],
+          glow: [2.8, 4.2], sway: [16, 38], swayT: [5, 9],    glowT: [2, 3.5] },
+        { cls: "near", n: 9,  size: [6.0, 11.0], dur: [10, 18], opacity: [.62, .88],
+          glow: [3.0, 4.8], sway: [30, 66], swayT: [3.5, 6],  glowT: [1.2, 2.2] },
+    ];
+
+    const layer = document.createElement("div");
+    layer.className = "embers";
+    layer.setAttribute("aria-hidden", "true");
+    layer.innerHTML = `<div class="ember-haze h1"></div><div class="ember-haze h2"></div>`;
+
+    const grain = document.createElement("div");
+    grain.className = "ember-grain";
+    grain.setAttribute("aria-hidden", "true");
+
+    const vignette = document.createElement("div");
+    vignette.className = "ember-vignette";
+    vignette.setAttribute("aria-hidden", "true");
+
+    const rand = (lo, hi) => lo + Math.random() * (hi - lo);
+    const pick = ([lo, hi]) => rand(lo, hi);
+
+    for (const p of PLANES) {
+        for (let i = 0; i < p.n; i++) {
+            const e = document.createElement("span");
+            e.className = "ember" + (p.cls ? ` ${p.cls}` : "") +
+                          (Math.random() < ALT_SHARE ? " alt" : "");
+            const size = pick(p.size);
+            const dur = pick(p.dur);
+            const swayT = pick(p.swayT);
+            e.style.setProperty("--s", `${size.toFixed(2)}px`);
+            e.style.setProperty("--x", `${rand(-4, 102).toFixed(2)}%`);
+            e.style.setProperty("--g", `${(size * pick(p.glow)).toFixed(1)}px`);
+            e.style.setProperty("--sway", `${(pick(p.sway) * (Math.random() < .5 ? -1 : 1)).toFixed(0)}px`);
+            e.style.setProperty("--d", `${dur.toFixed(1)}s`);
+            e.style.setProperty("--sd", `${swayT.toFixed(2)}s`);
+            e.style.setProperty("--fd", `${pick(p.glowT).toFixed(2)}s`);
+            e.style.setProperty("--o", pick(p.opacity).toFixed(2));
+            // Negative delay starts each mote mid-flight, so the field is
+            // already populated on load instead of filling in from the bottom.
+            // The drift gets its own phase so motes don't all turn together.
+            e.style.setProperty("--delay", `${-rand(0, dur).toFixed(1)}s`);
+            e.style.setProperty("--sdelay", `${-rand(0, swayT).toFixed(2)}s`);
+
+            // The mote itself lives in a child so rise and drift stay on
+            // separate elements — see the two-element note in style.css.
+            e.appendChild(document.createElement("i"));
+            layer.appendChild(e);
+        }
+    }
+
+    // All three sit at z-index 0, so paint order is DOM order and must end up
+    // embers -> vignette -> grain (grain on top, over everything it textures).
+    // prepend inserts at the front, so they go in reverse.
+    const mount = () => {
+        document.body.prepend(grain);
+        document.body.prepend(vignette);
+        document.body.prepend(layer);
+    };
+    if (document.body) mount();
+    else document.addEventListener("DOMContentLoaded", mount, { once: true });
+})();
+
+/* Count numbers up instead of snapping them into place. Handles both plain
+   counts ("5") and the app's duration strings ("2h 21m"), so a stat re-render
+   animates from whatever was previously on screen. */
+function animateValue(el, next) {
+    if (!el) return;
+    const prev = el.textContent;
+    if (prev === next) return;
+    if (REDUCED.matches) { el.textContent = next; return; }
+
+    const asMinutes = (s) => {
+        const m = /^(?:(\d+)h)?\s*(?:(\d+)m)?$/.exec((s || "").trim());
+        if (!m || (!m[1] && !m[2])) return null;
+        return (+(m[1] || 0)) * 60 + (+(m[2] || 0));
+    };
+    const fmtMinutes = (v) => {
+        const h = Math.floor(v / 60), mm = Math.round(v % 60);
+        return h ? `${h}h ${mm}m` : `${mm}m`;
+    };
+
+    let from, to, fmt;
+    const pm = asMinutes(prev), nm = asMinutes(next);
+    if (pm !== null && nm !== null) {
+        from = pm; to = nm; fmt = fmtMinutes;
+    } else if (/^\d+$/.test(prev || "") && /^\d+$/.test(next)) {
+        from = +prev; to = +next; fmt = (v) => String(Math.round(v));
+    } else {
+        el.textContent = next; return;                 // "5m", "–", anything else
+    }
+    if (from === to) { el.textContent = next; return; }
+
+    const dur = 620, t0 = performance.now();
+    const step = (now) => {
+        const p = Math.min(1, (now - t0) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);          // ease-out cubic
+        el.textContent = fmt(from + (to - from) * eased);
+        if (p < 1) requestAnimationFrame(step);
+        else el.textContent = next;                    // land on the exact string
+    };
+    requestAnimationFrame(step);
+    // rAF is paused while the tab is hidden, so guarantee the final value lands
+    // even if the animation never runs a single frame.
+    clearTimeout(el._animGuard);
+    el._animGuard = setTimeout(() => { el.textContent = next; }, dur + 140);
+}
+
+/* One floating tooltip, reused by every chart. Replaces the native <title>
+   tooltip, which is slow to appear and cannot be styled. */
+const tip = (() => {
+    let el = null;
+    const ensure = () => {
+        if (!el) {
+            el = document.createElement("div");
+            el.className = "tip";
+            el.setAttribute("role", "tooltip");
+            document.body.appendChild(el);
+        }
+        return el;
+    };
+    return {
+        show(x, y, name, value, color) {
+            const t = ensure();
+            t.innerHTML =
+                `<div class="tip-name">${color ? `<span class="tip-dot" style="background:${color}"></span>` : ""}${esc(name)}</div>` +
+                (value ? `<div class="tip-val">${esc(value)}</div>` : "");
+            t.style.left = `${x}px`;
+            t.style.top = `${y}px`;
+            t.classList.add("show");
+        },
+        move(x, y) {
+            if (el) { el.style.left = `${x}px`; el.style.top = `${y}px`; }
+        },
+        hide() { if (el) el.classList.remove("show"); },
+    };
+})();
+
+/* Attach the shared tooltip to any element, reading its content from data-*. */
+function bindTip(el, name, value, color) {
+    el.addEventListener("pointerenter", (e) => tip.show(e.clientX, e.clientY, name, value, color));
+    el.addEventListener("pointermove", (e) => tip.move(e.clientX, e.clientY));
+    el.addEventListener("pointerleave", tip.hide);
+}
+
 let toastTimer;
 function toast(msg) {
     let t = $("#toast");
@@ -36,11 +291,15 @@ function addSubRow(text = "", done = false) {
     const row = document.createElement("div");
     row.className = "sub-row";
     row.innerHTML = `
-        <div class="sub-check ${done ? "on" : ""}">${done ? "✓" : ""}</div>
+        <div class="sub-check ${done ? "on" : ""}" role="checkbox" tabindex="0" aria-checked="${done}">${done ? icon("check") : ""}</div>
         <input class="sub-input" type="text" placeholder="Enter a sub-task…" value="${esc(text).replace(/"/g, "&quot;")}">
-        <button type="button" class="sub-del" title="Remove">✕</button>`;
+        <button type="button" class="sub-del" title="Remove" aria-label="Remove sub-task">${icon("x", "ic-sm")}</button>`;
     const check = row.querySelector(".sub-check");
-    check.onclick = () => { const on = check.classList.toggle("on"); check.textContent = on ? "✓" : ""; };
+    check.onclick = () => {
+        const on = check.classList.toggle("on");
+        check.innerHTML = on ? icon("check") : "";
+        check.setAttribute("aria-checked", on);
+    };
     row.querySelector(".sub-del").onclick = () => row.remove();
     row.querySelector(".sub-input").addEventListener("keydown", e => {
         if (e.key === "Enter") { e.preventDefault(); addSubRow(); }
@@ -72,12 +331,28 @@ $("#modalInput").addEventListener("keydown", e => {
 });
 
 // ---- nav -------------------------------------------------------------------
+// A single rail slides between items rather than blinking on and off, which
+// keeps the eye connected to where the selection went.
+const navInd = document.createElement("span");
+navInd.className = "nav-ind";
+document.querySelector(".nav").appendChild(navInd);
+
+function moveNavIndicator() {
+    const active = document.querySelector(".navitem.active");
+    const nav = document.querySelector(".nav");
+    if (!active || getComputedStyle(navInd).display === "none") return;
+    const a = active.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    navInd.style.setProperty("--ind-y", `${a.top - n.top + (a.height - 18) / 2}px`);
+    navInd.classList.add("on");
+}
+
 document.querySelectorAll(".navitem").forEach(tab => {
     tab.addEventListener("click", () => {
         document.querySelectorAll(".navitem").forEach(t => t.classList.remove("active"));
         document.querySelectorAll(".tabpane").forEach(p => p.classList.remove("active"));
         tab.classList.add("active");
         $("#tab-" + tab.dataset.tab).classList.add("active");
+        moveNavIndicator();
         if (tab.dataset.tab === "today") loadToday();
         if (tab.dataset.tab === "reports") loadDays();
         if (tab.dataset.tab === "test") loadTestState();
@@ -85,6 +360,9 @@ document.querySelectorAll(".navitem").forEach(tab => {
         if (tab.dataset.tab === "meetings") loadMeetings();
     });
 });
+
+moveNavIndicator();
+window.addEventListener("resize", moveNavIndicator);
 
 // ---- boot (runs first so a later listener error can't block data load) -----
 loadStatus();
@@ -111,13 +389,14 @@ async function loadStatus() {
     $("#subtitle").textContent = fmtDateLine(s.today) + (s.paused ? " · paused" : "");
     const lm = $("#lmStatus");
     if (lm) lm.innerHTML = s.ai_enabled
-        ? `<span class="dot on"></span> LM Studio<br><span class="lm-model">${shortModel}</span>`
-        : `<span class="dot off"></span> LM Studio<br><span class="lm-model">offline · rule-based</span>`;
+        ? `<span class="dot on"></span><span class="lm-txt">LM Studio<span class="lm-model">${esc(shortModel)}</span></span>`
+        : `<span class="dot off"></span><span class="lm-txt">LM Studio<span class="lm-model">offline · rule-based</span></span>`;
     const pb = $("#pauseBtn");
-    pb.textContent = s.paused ? "▶ Resume" : "⏸ Pause";
+    pb.innerHTML = s.paused ? icon("play") + "<span>Resume</span>" : icon("pause") + "<span>Pause</span>";
     pb.classList.toggle("active", s.paused);
-    $("#autostartBtn").classList.toggle("active", s.autostart);
-    $("#autostartBtn").textContent = s.autostart ? "⚙ Autostart ✓" : "⚙ Autostart";
+    const ab = $("#autostartBtn");
+    ab.classList.toggle("active", s.autostart);
+    ab.innerHTML = icon("settings") + `<span>Autostart${s.autostart ? " on" : ""}</span>`;
 }
 $("#pauseBtn").addEventListener("click", async () => {
     const r = await api("/api/pause", { method: "POST" });
@@ -130,9 +409,11 @@ $("#autostartBtn").addEventListener("click", async () => {
     loadStatus();
 });
 $("#genBtn").addEventListener("click", async () => {
-    $("#genBtn").textContent = "… generating";
+    $("#genBtn").innerHTML = icon("sparkle") + "<span>generating…</span>";
+    $("#genBtn").disabled = true;
     const r = await api("/api/report/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-    $("#genBtn").textContent = "✦ Generate Report";
+    $("#genBtn").innerHTML = icon("sparkle") + "<span>Generate Report</span>";
+    $("#genBtn").disabled = false;
     toast("Report generated (" + (r.engine || "rule-based") + ")");
     document.querySelector('.navitem[data-tab="reports"]').click();
     await loadDays();
@@ -140,35 +421,367 @@ $("#genBtn").addEventListener("click", async () => {
 });
 $("#refreshBtn").addEventListener("click", loadToday);
 
+// ---- charts ----------------------------------------------------------------
+// Both charts are hand-drawn SVG rather than a charting library: they read their
+// colours from the CSS custom properties, so the whole theme stays in style.css
+// and the app keeps working with no network and no vendored dependency.
+
+const R = 62, CIRC = 2 * Math.PI * R;      // donut geometry (viewBox 160x160)
+
+function renderDonut(el, rows, totalLabel) {
+    const total = rows.reduce((s, r) => s + r.seconds, 0);
+    if (!total) {
+        el.innerHTML = `<div class="empty">${icon("pie")}No activity tracked yet today.</div>`;
+        return;
+    }
+    let off = 0;
+    const geom = rows.map(r => {
+        const len = (r.seconds / total) * CIRC;
+        // 2px visual gap between slices, but never let a slice vanish
+        const draw = Math.max(len - 2, Math.min(len, 1.5));
+        const g = { ...r, draw, off, pct: Math.round((r.seconds / total) * 100) };
+        off += len;
+        return g;
+    });
+    // Segments start collapsed and are expanded on the next frame so the ring
+    // draws itself in; the transition lives on .donut-seg in the stylesheet.
+    const segs = geom.map(g => `<circle class="donut-seg" cx="80" cy="80" r="${R}"
+            stroke="${catColor(g.label)}"
+            stroke-dasharray="0 ${CIRC.toFixed(2)}"
+            stroke-dashoffset="${(-g.off).toFixed(2)}"
+            data-draw="${g.draw.toFixed(2)}"></circle>`).join("");
+
+    el.innerHTML = `
+        <div class="donut-wrap">
+            <div class="donut">
+                <svg viewBox="0 0 160 160" role="img" aria-label="Time by category">
+                    <circle cx="80" cy="80" r="${R}" fill="none" stroke="var(--surface-3)" stroke-width="13"/>
+                    ${segs}
+                </svg>
+                <div class="donut-mid">
+                    <span class="dm-val">${esc(totalLabel)}</span>
+                    <span class="dm-lab">tracked</span>
+                </div>
+            </div>
+            <div class="donut-legend">
+                ${geom.map((g, i) => `
+                    <div class="dl-row" data-i="${i}">
+                        <span class="dl-dot" style="background:${catColor(g.label)}"></span>
+                        <span class="dl-name">${esc(g.label)}</span>
+                        <span class="dl-val">${esc(g.human)}</span>
+                    </div>`).join("")}
+            </div>
+        </div>`;
+
+    const donut = el.querySelector(".donut");
+    const legend = el.querySelector(".donut-legend");
+    const midVal = el.querySelector(".dm-val");
+    const midLab = el.querySelector(".dm-lab");
+    const segEls = [...el.querySelectorAll(".donut-seg")];
+    const rowEls = [...el.querySelectorAll(".dl-row")];
+
+    // Expand the segments from zero so the ring draws itself in.
+    //
+    // The timeout is not belt-and-braces: requestAnimationFrame does not fire
+    // at all while the tab is hidden, and this dashboard re-renders on a 60s
+    // poll. Without it, coming back to a backgrounded tab would show an empty
+    // ring forever. The callback is idempotent, so whichever fires first wins.
+    const expand = () => segEls.forEach(s => {
+        const d = parseFloat(s.dataset.draw);
+        if (!isNaN(d)) s.setAttribute("stroke-dasharray", `${d} ${(CIRC - d).toFixed(2)}`);
+    });
+    requestAnimationFrame(() => requestAnimationFrame(expand));
+    setTimeout(expand, 260);
+
+    // Hovering either the slice or its legend row highlights the pair and
+    // swaps the centre total for that category — the number you want is where
+    // you are already looking, instead of in a tooltip you have to track.
+    const enter = (i) => {
+        const g = geom[i];
+        donut.classList.add("dim");
+        legend.classList.add("dim");
+        rowEls[i].classList.add("hot");
+        donut.style.setProperty("--hover-col", catColor(g.label));
+        midVal.textContent = g.human;
+        midLab.textContent = `${g.pct}% · ${g.label}`;
+    };
+    const leave = () => {
+        donut.classList.remove("dim");
+        legend.classList.remove("dim");
+        rowEls.forEach(r => r.classList.remove("hot"));
+        midVal.textContent = totalLabel;
+        midLab.textContent = "tracked";
+        tip.hide();
+    };
+
+    segEls.forEach((s, i) => {
+        const g = geom[i];
+        s.addEventListener("pointerenter", (e) => {
+            enter(i);
+            tip.show(e.clientX, e.clientY, g.label, `${g.human} · ${g.pct}%`, catColor(g.label));
+        });
+        s.addEventListener("pointermove", (e) => tip.move(e.clientX, e.clientY));
+        s.addEventListener("pointerleave", leave);
+    });
+    rowEls.forEach((r, i) => {
+        r.addEventListener("pointerenter", () => enter(i));
+        r.addEventListener("pointerleave", leave);
+    });
+}
+
+// "HH:MM" -> minutes since midnight. "now" resolves to the current time.
+function toMin(hhmm) {
+    if (!hhmm) return null;
+    if (hhmm === "now") { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+    const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
+    return m ? (+m[1]) * 60 + (+m[2]) : null;
+}
+const minLabel = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+function renderDayStrip(el, timeline) {
+    const segs = timeline
+        .map(t => ({ ...t, s: toMin(t.start), e: toMin(t.end) }))
+        .filter(t => t.s !== null && t.e !== null && t.e > t.s);
+
+    if (!segs.length) {
+        el.innerHTML = `<div class="ds-track"><div class="ds-empty">Your day will draw itself here as you work.</div></div>`;
+        return;
+    }
+    // Window the strip to the actual working day, padded to whole hours.
+    const lo = Math.floor(Math.min(...segs.map(t => t.s)) / 60) * 60;
+    const hi = Math.ceil(Math.max(...segs.map(t => t.e)) / 60) * 60;
+    const span = Math.max(hi - lo, 60);
+    const pct = (m) => ((m - lo) / span) * 100;
+
+    const bars = segs.map((t, i) => `
+        <div class="ds-seg" style="
+            --i:${i};
+            left:${pct(t.s).toFixed(3)}%;
+            width:${Math.max(pct(t.e) - pct(t.s), .35).toFixed(3)}%;
+            background:${t.idle ? "var(--c-idle)" : catColor(t.category)}"></div>`).join("");
+
+    const now = toMin("now");
+    const marker = now >= lo && now <= hi
+        ? `<div class="ds-now" style="left:${pct(now).toFixed(3)}%" title="Now"></div>` : "";
+
+    // Four evenly spaced hour ticks across the window.
+    const ticks = [0, 1, 2, 3].map(i => minLabel(lo + Math.round((span * i) / 3)));
+    el.innerHTML = `
+        <div class="ds-track">${bars}${marker}</div>
+        <div class="ds-axis">${ticks.map(t => `<span>${t}</span>`).join("")}</div>`;
+
+    el.querySelectorAll(".ds-seg").forEach((node, i) => {
+        const t = segs[i];
+        bindTip(node,
+            t.idle ? "Idle" : t.app,
+            `${t.start}–${t.end} · ${t.dur_h}`,
+            t.idle ? "var(--c-idle)" : catColor(t.category));
+    });
+}
+
 // ---- TODAY ----------------------------------------------------------------
 async function loadToday() {
     const d = await api("/api/today");
-    $("#stTotal").textContent = d.total_h;
-    $("#stIdle").textContent = d.idle_h;
-    $("#stProj").textContent = d.projects.length;
-    $("#stApps").textContent = d.by_app.length;
+    animateValue($("#stTotal"), d.total_h);
+    animateValue($("#stIdle"), d.idle_h);
+    animateValue($("#stProj"), String(d.projects.length));
+    animateValue($("#stApps"), String(d.by_app.length));
 
-    const max = d.by_category.reduce((m, c) => Math.max(m, c.seconds), 1);
-    $("#catBars").innerHTML = d.by_category.length ? d.by_category.map(c => `
-        <div class="bar-row">
-            <div class="bar-top"><span>${esc(c.label)}</span><span class="muted">${c.human}</span></div>
-            <div class="bar-track"><div class="bar-fill" style="width:${Math.max(4, c.seconds / max * 100)}%"></div></div>
-        </div>`).join("") : `<div class="empty">No activity tracked yet today.</div>`;
+    // Assign colours once, from the biggest category down, so the donut, the day
+    // strip and the timeline dots all agree on what each category looks like.
+    assignCategoryColors([
+        ...d.by_category.map(c => c.label),
+        ...d.timeline.map(t => t.category).filter(Boolean),
+    ]);
+
+    renderDayStrip($("#dayStrip"), d.timeline);
+    renderDonut($("#catChart"), d.by_category, d.total_h);
 
     $("#projList").innerHTML = d.projects.length ? d.projects.map(p => `
         <div class="proj">
             <div><div class="proj-name">${esc(p.project)}</div><div class="proj-app">${esc(p.app)}</div></div>
             <div class="proj-time">${p.human}</div>
-        </div>`).join("") : `<div class="empty">Nothing here yet.</div>`;
+        </div>`).join("") : `<div class="empty">${icon("folder")}Nothing here yet.</div>`;
 
     $("#timeline").innerHTML = d.timeline.length ? d.timeline.map(t => `
-        <div class="tl ${t.idle ? "idle" : ""}">
-            <span class="tl-time">${t.start}–${t.end}</span>
+        <div class="tl ${t.idle ? "idle" : ""} ${t.end === "now" ? "live" : ""}">
+            <span class="tl-time">${esc(t.start)}–${esc(t.end)}</span>
+            <span class="tl-cat" style="background:${t.idle ? "var(--c-idle)" : catColor(t.category)}"></span>
             <span class="tl-app">${esc(t.app)}</span>
             <span class="tl-title">${esc(t.project ? t.project + " · " : "")}${esc(t.title)}</span>
-            <span class="tl-dur">${t.dur_h}</span>
-        </div>`).join("") : `<div class="empty">The timeline will fill in as you work.</div>`;
+            <span class="tl-dur">${esc(t.dur_h)}</span>
+        </div>`).join("") : `<div class="empty">${icon("list")}The timeline will fill in as you work.</div>`;
 }
+
+// ---- NOW PLAYING -----------------------------------------------------------
+// The Windows media session drives both the mini player and the UI accent: the
+// dominant colour of the album art becomes --accent (server-side, already
+// contrast-clamped), and the ghost washes behind everything follow it.
+
+const DEFAULT_PALETTE = {
+    accent: "#4ADE80", accent2: "#34D399", accentDim: "#2F9E5C", onAccent: "#0A0A0A",
+    soft: "rgba(74,222,128,.10)", line: "rgba(74,222,128,.24)",
+    wash1: "rgba(74,222,128,.055)", wash2: "rgba(52,211,153,.035)",
+    // House ember pair: the app green and its harmonised partner. When a song
+    // ends the fire cross-fades back to these rather than snapping.
+    emberA: "#4ADE80", emberB: "#C9557E",
+    coreA: "#D6F7E2", coreB: "#F6DDE6",
+    haze1: "rgba(26,79,47,.55)", haze2: "rgba(61,26,38,.42)",
+};
+
+let npKey = null;        // track identity, for the text/artwork
+let npPainted = null;    // which track's palette is *currently applied*
+let npTick = null;       // local 1s clock between server polls
+let npState = { pos: 0, dur: 0, playing: false };
+
+function applyPalette(p) {
+    const s = document.documentElement.style;
+    const q = p || DEFAULT_PALETTE;
+    s.setProperty("--accent", q.accent);
+    s.setProperty("--accent-2", q.accent2);
+    s.setProperty("--accent-dim", q.accentDim);
+    s.setProperty("--on-accent", q.onAccent);
+    s.setProperty("--accent-soft", q.soft);
+    s.setProperty("--accent-line", q.line);
+    s.setProperty("--wash-1", q.wash1);
+    s.setProperty("--wash-2", q.wash2);
+    // Ember colours fall back to the house pair if an older payload lacks them.
+    s.setProperty("--ember-a", q.emberA || DEFAULT_PALETTE.emberA);
+    s.setProperty("--ember-b", q.emberB || DEFAULT_PALETTE.emberB);
+    s.setProperty("--core-a", q.coreA || DEFAULT_PALETTE.coreA);
+    s.setProperty("--core-b", q.coreB || DEFAULT_PALETTE.coreB);
+    s.setProperty("--haze-1", q.haze1 || DEFAULT_PALETTE.haze1);
+    s.setProperty("--haze-2", q.haze2 || DEFAULT_PALETTE.haze2);
+    updateFavicon(q);
+}
+
+/* Re-tint the favicon to the current accent.
+   The sidebar logo is drawn with the accent gradient, so a fixed green tab icon
+   would stop matching its own logo the moment a song changed. Same geometry as
+   static/icons/favicon.svg, redrawn as a data URI. */
+function updateFavicon(q) {
+    const link = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+    if (!link) return;
+    const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">` +
+        `<defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1">` +
+        `<stop offset="0" stop-color="${q.accent}"/>` +
+        `<stop offset="1" stop-color="${q.accentDim}"/>` +
+        `</linearGradient></defs>` +
+        `<rect width="32" height="32" rx="8" fill="url(%23t)"/>` +
+        `<path d="M4 16h5.33l4-10.67 5.33 21.33 4-10.67H28" fill="none" ` +
+        `stroke="${q.onAccent}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `</svg>`;
+    // encodeURIComponent would also escape the '#' in url(#t), so that one
+    // reference is pre-escaped above and '#' in colours is handled here.
+    link.href = "data:image/svg+xml," + svg.replace(/#/g, "%23").replace(/"/g, "'");
+}
+
+const mmss = (s) => {
+    s = Math.max(0, Math.floor(s || 0));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+function paintProgress() {
+    const { pos, dur } = npState;
+    $("#plBar").style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
+    $("#plPos").textContent = mmss(pos);
+    $("#plDur").textContent = dur > 0 ? mmss(dur) : "--:--";
+}
+
+async function loadNowPlaying() {
+    let d;
+    try { d = await api("/api/nowplaying"); } catch (e) { return; }
+
+    const player = $("#player");
+    const t = d && d.track;
+    // Nothing playing (or no media session): hide the player and fall back to
+    // the app's own green rather than leaving a stale album colour behind.
+    if (!t || !t.title) {
+        player.hidden = true;
+        if (npPainted !== null) { npKey = npPainted = null; applyPalette(null); }
+        return;
+    }
+
+    player.hidden = false;
+    player.classList.toggle("playing", !!d.playing);
+    npState = { pos: t.position, dur: t.duration, playing: !!d.playing };
+
+    if (t.key !== npKey) {                       // new track -> new text + art
+        npKey = t.key;
+        // Title is wrapped so it can marquee itself when it overflows.
+        const titleEl = $("#plTitle");
+        titleEl.innerHTML = `<span>${esc(t.title)}</span>`;
+        titleEl.title = t.title;
+        $("#plArtist").textContent = t.artist || t.album || "";
+        $("#plArtist").title = t.artist || "";
+        // Only mark it scrolling if it genuinely doesn't fit. setTimeout rather
+        // than rAF so the measurement still happens on a hidden tab.
+        setTimeout(() => {
+            const inner = titleEl.firstElementChild;
+            titleEl.classList.toggle("overflowing",
+                !!inner && inner.scrollWidth > titleEl.clientWidth + 2);
+        }, 0);
+
+        // Cross-fade the artwork rather than letting the new file pop in.
+        const art = $("#plArt");
+        const next = `/api/nowplaying/art?k=${encodeURIComponent(t.key)}`;
+        const swap = () => {
+            art.src = next;
+            art.alt = t.album ? `Cover art: ${t.album}` : "Album cover";
+            art.addEventListener("load", () => art.classList.remove("swapping"), { once: true });
+            // If it errors or is cached, don't leave it stuck invisible.
+            art.addEventListener("error", () => art.classList.remove("swapping"), { once: true });
+            setTimeout(() => art.classList.remove("swapping"), 600);
+        };
+        if (art.src && !REDUCED.matches) {
+            art.classList.add("swapping");
+            setTimeout(swap, 180);
+        } else {
+            swap();
+        }
+    }
+    // Tracked separately from npKey: the palette must be re-applied whenever the
+    // applied theme drifts from the playing track — not only when the song
+    // changes — otherwise a reset (e.g. playback stopped, then the same track
+    // resumed) would leave the UI stuck on the fallback green.
+    if (d.palette && t.key !== npPainted) {
+        applyPalette(d.palette);
+        npPainted = t.key;
+    }
+
+    $("#plPlay").innerHTML = icon(d.playing ? "pause" : "play");
+    paintProgress();
+}
+
+// Advance the progress bar locally so it moves every second, not every poll.
+function startNpClock() {
+    clearInterval(npTick);
+    npTick = setInterval(() => {
+        if (npState.playing && npState.dur > 0 && npState.pos < npState.dur) {
+            npState.pos += 1;
+            paintProgress();
+        }
+    }, 1000);
+}
+
+async function npControl(action) {
+    await api("/api/nowplaying/control", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+    });
+    // Spotify needs a moment to report the new state back through SMTC.
+    setTimeout(loadNowPlaying, 260);
+    setTimeout(loadNowPlaying, 900);
+}
+
+$("#plPlay").addEventListener("click", () => npControl("playpause"));
+$("#plPrev").addEventListener("click", () => npControl("prev"));
+$("#plNext").addEventListener("click", () => npControl("next"));
+
+loadNowPlaying();
+startNpClock();
+setInterval(loadNowPlaying, 4000);
 
 // ---- REPORTS --------------------------------------------------------------
 let reportDays = [];        // list of days that have data, newest first
@@ -211,7 +824,8 @@ async function loadReport(day) {
     const r = await api("/api/report/" + day);
     const today = cachedToday || (await api("/api/status")).today;
     $("#rTitle").innerHTML = `${new Date(day + "T00:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}
-        ${r.generated ? '<span class="badge-ok">✓ Generated</span>' : '<span class="badge-muted">Not generated</span>'}`;
+        ${r.generated ? `<span class="badge-ok">${icon("check", "ic-sm")} Generated</span>`
+                      : '<span class="badge-muted">Not generated</span>'}`;
     const eng = r.engine ? (r.engine.startsWith("lmstudio:") ? r.engine.split("/").pop() + " (LM Studio)" : r.engine) : "—";
     $("#rMeta").textContent = r.generated
         ? `Generated at ${r.generated_at || "—"} · AI Model: ${eng}` + (r.edited ? " · edited" : "")
@@ -219,21 +833,32 @@ async function loadReport(day) {
 
     // stat cards
     $("#rStats").innerHTML = [
-        ["Active Time", r.stats.active], ["Idle / Breaks", r.stats.idle],
-        ["Projects Touched", r.stats.projects], ["Apps Used", r.stats.apps]
-    ].map(([l, v]) => `<div class="stat"><span class="stat-label">${l}</span><span class="stat-val">${v}</span></div>`).join("");
+        ["Active Time", r.stats.active, "clock"], ["Idle / Breaks", r.stats.idle, "coffee"],
+        ["Projects Touched", r.stats.projects, "folder"], ["Apps Used", r.stats.apps, "window"]
+    ].map(([l, v, ic], i) => `
+        <div class="stat reveal" style="--i:${i}">
+            <span class="stat-label">${icon(ic)} ${l}</span>
+            <span class="stat-val">${esc(String(v))}</span>
+        </div>`).join("");
 
     renderWorkTable(r.tasks);
 
     // breakdown
+    assignCategoryColors(r.breakdown.map(b => b.label));
     const maxPct = r.breakdown.reduce((m, b) => Math.max(m, b.seconds), 1);
     $("#rBreakdown").innerHTML = (r.breakdown.length ? r.breakdown.map(b => `
         <div class="bk-row">
-            <span class="bk-label">${esc(b.label)}</span>
-            <div class="bk-track"><div class="bk-fill" style="width:${Math.max(4, b.seconds / maxPct * 100)}%"></div></div>
-            <span class="bk-time">${b.human}</span><span class="bk-pct">${b.pct}%</span>
-        </div>`).join("") : `<div class="empty">No activity.</div>`)
-        + `<div class="bk-total"><span>Total Active Time</span><b>${r.total_active}</b></div>`;
+            <span class="bk-dot" style="background:${catColor(b.label)}"></span>
+            <span class="bk-label" title="${esc(b.label)}">${esc(b.label)}</span>
+            <div class="bk-track"><div class="bk-fill" style="width:${Math.max(4, b.seconds / maxPct * 100)}%;background:${catColor(b.label)}"></div></div>
+            <span class="bk-time">${esc(b.human)}</span><span class="bk-pct">${esc(String(b.pct))}%</span>
+        </div>`).join("") : `<div class="empty">${icon("pie")}No activity.</div>`)
+        + `<div class="bk-total"><span>Total Active Time</span><b>${esc(r.total_active)}</b></div>`;
+
+    $("#rBreakdown").querySelectorAll(".bk-row").forEach((node, i) => {
+        const b = r.breakdown[i];
+        if (b) bindTip(node, b.label, `${b.human} · ${b.pct}% of tracked time`, catColor(b.label));
+    });
 
     // todos for that day (with sub-tasks)
     $("#rTodoCount").textContent = r.todos.length ? `${r.todos_done} of ${r.todos.length} completed` : "";
@@ -242,21 +867,23 @@ async function loadReport(day) {
         return `
         <div class="todo-item">
             <div class="todo ${t.done ? "done" : ""}" data-id="${t.id}">
-                <div class="checkbox ${t.done ? "on" : ""}" data-rtoggle="${t.id}" data-done="${t.done ? "true" : "false"}" title="Click to ${t.done ? "uncheck" : "check"}">${t.done ? "✓" : ""}</div>
-                <button class="wt-expand" data-texp="${t.id}" title="Sub-tasks">${hasSubs ? "▾" : "▸"}</button>
+                <div class="checkbox ${t.done ? "on" : ""}" data-rtoggle="${t.id}" data-done="${t.done ? "true" : "false"}"
+                     role="checkbox" tabindex="0" aria-checked="${t.done}" title="Click to ${t.done ? "uncheck" : "check"}">${t.done ? icon("check") : ""}</div>
+                <button class="wt-expand ${hasSubs ? "open" : ""}" data-texp="${t.id}" title="Sub-tasks" aria-label="Toggle sub-tasks">${icon("chevR")}</button>
                 <span class="todo-text">${esc(t.text)}</span>
                 ${hasSubs ? `<span class="wt-prog">${t.sub_done}/${t.sub_total}</span>` : ""}
                 ${t.carried && !t.done ? '<span class="tag">Carried over</span>' : ""}
-                <button class="del" data-rdel="${t.id}" title="Delete todo">✕</button>
+                <button class="del" data-rdel="${t.id}" title="Delete todo" aria-label="Delete todo">${icon("trash", "ic-sm")}</button>
             </div>
             <div class="todo-subs ${hasSubs ? "open" : ""}" data-tsubs="${t.id}">
                 ${(t.subtasks || []).map(s => `
                     <div class="wt-sub">
-                        <div class="sub-check ${s.done ? "on" : ""}" data-tstoggle="${s.id}" data-tid="${t.id}" data-done="${s.done ? "true" : "false"}">${s.done ? "✓" : ""}</div>
+                        <div class="sub-check ${s.done ? "on" : ""}" data-tstoggle="${s.id}" data-tid="${t.id}" data-done="${s.done ? "true" : "false"}"
+                             role="checkbox" tabindex="0" aria-checked="${s.done}">${s.done ? icon("check") : ""}</div>
                         <span class="wt-sub-text ${s.done ? "done" : ""}">${esc(s.text)}</span>
-                        <button class="sub-del" data-tsdel="${s.id}" title="Remove">✕</button>
+                        <button class="sub-del" data-tsdel="${s.id}" title="Remove" aria-label="Remove sub-task">${icon("x", "ic-sm")}</button>
                     </div>`).join("")}
-                <button class="wt-subadd" data-tsubadd="${t.id}">＋ Add sub-task</button>
+                <button class="wt-subadd" data-tsubadd="${t.id}">${icon("plus", "ic-sm")} Add sub-task</button>
             </div>
         </div>`; }).join("") : `<div class="empty">No todos for this day.</div>`;
     // parent check (also syncs to Work Done)
@@ -274,7 +901,7 @@ async function loadReport(day) {
     // expand / sub-task check / delete / add
     $("#rTodos").querySelectorAll("[data-texp]").forEach(b => b.onclick = () => {
         const subs = $(`[data-tsubs="${b.dataset.texp}"]`);
-        b.textContent = subs.classList.toggle("open") ? "▾" : "▸";
+        b.classList.toggle("open", subs.classList.toggle("open"));
     });
     $("#rTodos").querySelectorAll("[data-tstoggle]").forEach(c => c.onclick = async () => {
         await api(`/api/todo-subtask/${c.dataset.tstoggle}/toggle`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ done: c.dataset.done !== "true", day, todo_id: c.dataset.tid }) });
@@ -297,7 +924,7 @@ async function loadReport(day) {
 
 function renderWorkTable(tasks) {
     if (!tasks.length) {
-        $("#workTable").innerHTML = `<div class="empty">No work items yet. Click “Regenerate with AI” or “+ Add Task”.</div>`;
+        $("#workTable").innerHTML = `<div class="empty">${icon("inbox")}No work items yet. Click “Regenerate with AI” or “Add Task”.</div>`;
         return;
     }
     $("#workTable").innerHTML = `
@@ -309,7 +936,7 @@ function renderWorkTable(tasks) {
             <div class="wt-row" data-id="${t.id}">
                 <span class="wt-num">${i + 1}</span>
                 <span class="wt-task">
-                    <button class="wt-expand" data-exp="${t.id}" title="Sub-tasks">${hasSubs ? "▾" : "▸"}</button>
+                    <button class="wt-expand ${hasSubs ? "open" : ""}" data-exp="${t.id}" title="Sub-tasks" aria-label="Toggle sub-tasks">${icon("chevR")}</button>
                     <span class="wt-task-text" data-edit="${t.id}">${esc(t.text)}</span>
                     ${hasSubs ? `<span class="wt-prog">${t.sub_done}/${t.sub_total}</span>` : ""}
                 </span>
@@ -319,18 +946,19 @@ function renderWorkTable(tasks) {
                     </select>
                 </span>
                 <span class="wt-act">
-                    <button class="ic-btn" data-editbtn="${t.id}" title="Edit">✎</button>
-                    <button class="ic-btn danger" data-delbtn="${t.id}" title="Delete">🗑</button>
+                    <button class="ic-btn" data-editbtn="${t.id}" title="Edit" aria-label="Edit task">${icon("pencil", "ic-sm")}</button>
+                    <button class="ic-btn danger" data-delbtn="${t.id}" title="Delete" aria-label="Delete task">${icon("trash", "ic-sm")}</button>
                 </span>
             </div>
             <div class="wt-subs ${hasSubs ? "open" : ""}" data-subs="${t.id}">
                 ${(t.subtasks || []).map(s => `
                     <div class="wt-sub">
-                        <div class="sub-check ${s.done ? "on" : ""}" data-stoggle="${s.id}" data-done="${s.done ? "true" : "false"}">${s.done ? "✓" : ""}</div>
+                        <div class="sub-check ${s.done ? "on" : ""}" data-stoggle="${s.id}" data-done="${s.done ? "true" : "false"}"
+                             role="checkbox" tabindex="0" aria-checked="${s.done}">${s.done ? icon("check") : ""}</div>
                         <span class="wt-sub-text ${s.done ? "done" : ""}">${esc(s.text)}</span>
-                        <button class="sub-del" data-sdel="${s.id}" title="Remove">✕</button>
+                        <button class="sub-del" data-sdel="${s.id}" title="Remove" aria-label="Remove sub-task">${icon("x", "ic-sm")}</button>
                     </div>`).join("")}
-                <button class="wt-subadd" data-subadd="${t.id}">＋ Add sub-task</button>
+                <button class="wt-subadd" data-subadd="${t.id}">${icon("plus", "ic-sm")} Add sub-task</button>
             </div>
         </div>`; }).join("")}`;
 
@@ -343,8 +971,7 @@ function renderWorkTable(tasks) {
     // expand / collapse sub-tasks
     $("#workTable").querySelectorAll("[data-exp]").forEach(b => b.onclick = () => {
         const subs = $(`[data-subs="${b.dataset.exp}"]`);
-        const open = subs.classList.toggle("open");
-        b.textContent = open ? "▾" : "▸";
+        b.classList.toggle("open", subs.classList.toggle("open"));
     });
     // task text edit
     const startEditTask = (id) => {
@@ -439,9 +1066,11 @@ $("#rAddTask").addEventListener("click", () => {
 $("#rRegen").addEventListener("click", async () => {
     const r0 = await api("/api/report/" + currentDay);
     if (r0.edited && !confirm("This report has manual edits. Regenerate and overwrite them with AI?")) return;
-    $("#rRegen").textContent = "… generating";
+    $("#rRegen").innerHTML = icon("sparkle", "ic-sm") + " generating…";
+    $("#rRegen").disabled = true;
     const r = await api("/api/report/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ day: currentDay }) });
-    $("#rRegen").textContent = "✦ Regenerate with AI";
+    $("#rRegen").innerHTML = icon("sparkle", "ic-sm") + " Regenerate with AI";
+    $("#rRegen").disabled = false;
     toast("Regenerated (" + (r.engine || "rule-based") + ")");
     loadReport(currentDay);
 });
@@ -456,26 +1085,32 @@ $("#rAddTodo").addEventListener("click", () => {
 async function loadTestState() {
     const s = await api("/api/test/state");
     $("#testState").innerHTML = `
-        <div class="ts-row"><span>LM Studio</span><b class="${s.lm_online ? "on" : "off"}">${s.lm_online ? "● online" : "○ offline"}</b></div>
+        <div class="ts-row"><span>LM Studio</span><b class="${s.lm_online ? "on" : "off"}">${s.lm_online ? "online" : "offline"}</b></div>
         <div class="ts-row"><span>Track regardless of hours</span><b class="${s.ignore_hours ? "on" : "off"}">${s.ignore_hours ? "ON" : "OFF"}</b></div>
         <div class="ts-row"><span>Activity rows today</span><b>${s.activity_count}</b></div>
         <div class="ts-row"><span>Today's report</span><b>${s.has_report ? "generated" : "none yet"}</b></div>
         <div class="ts-row"><span>Reports pending AI upgrade</span><b>${s.pending_upgrades}</b></div>`;
     const hb = $("#tHours");
     hb.classList.toggle("active", s.ignore_hours);
-    hb.textContent = s.ignore_hours ? "⏱ Tracking any time ✓" : "⏱ Track regardless of hours";
+    hb.innerHTML = icon("timer") + (s.ignore_hours ? " Tracking any time" : " Track regardless of hours");
 }
 
 document.addEventListener("click", async (e) => {
-    const id = e.target.id;
+    // Buttons now contain an <svg>, so a click can land on the icon rather than
+    // the button itself — resolve to the owning button before matching.
+    const btn = e.target.closest && e.target.closest("button");
+    if (!btn) return;
+    const id = btn.id;
     if (id === "tSeed") {
         const r = await api("/api/test/seed", { method: "POST" });
         toast(`Seeded ${r.added} sample sessions + todos`);
         loadTestState(); loadToday();
     } else if (id === "tReport") {
-        e.target.textContent = "… generating";
+        btn.innerHTML = icon("sparkle") + " generating…";
+        btn.disabled = true;
         const r = await api("/api/report/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-        e.target.textContent = "✦ Generate report now";
+        btn.innerHTML = icon("sparkle") + " Generate report now";
+        btn.disabled = false;
         toast("Report generated (" + r.engine + ")");
         loadTestState();
     } else if (id === "tUpgrade") {
@@ -501,13 +1136,15 @@ function fmtEventTime(iso, allDay) {
     return new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-const GH_SVG = '<svg viewBox="0 0 16 16" width="20" height="20" fill="#1f1f1f"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
+// Brand marks stay as-is (they are the brand); everything else uses the sprite.
+// Note the fill is currentColor, not a hardcoded hex, so the mark reads on dark.
+const GH_SVG = '<svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
 const PLUGIN_ICON = {
-    gcal: '<div class="pg-ic pg-ic-img"><img src="/static/icons/gcal.png" alt="Google Calendar"></div>',
-    slack: '<div class="pg-ic" style="background:#fff">💬</div>',
-    notion: '<div class="pg-ic" style="background:#fff;font-weight:800;font-size:17px">N</div>',
-    github: `<div class="pg-ic" style="background:#fff">${GH_SVG}</div>`,
-    toggl: '<div class="pg-ic" style="background:#e57cd8;color:#fff">⏻</div>',
+    gcal:   '<div class="pg-ic pg-ic-img"><img src="/static/icons/gcal.png" alt="Google Calendar"></div>',
+    slack:  `<div class="pg-ic" style="color:var(--c-comm)">${icon("users", "ic-lg")}</div>`,
+    notion: '<div class="pg-ic" style="font-weight:700;font-size:17px;font-family:var(--font-mono)">N</div>',
+    github: `<div class="pg-ic" style="color:var(--text)">${GH_SVG}</div>`,
+    toggl:  `<div class="pg-ic" style="color:var(--c-ai)">${icon("timer", "ic-lg")}</div>`,
 };
 
 function closePluginMenu() { const m = document.querySelector(".pg-menu"); if (m) m.remove(); }
@@ -529,14 +1166,14 @@ async function loadPlugins() {
     const rows = plugins.map(p => {
         const connected = p.real && p.status && p.status.connected;
         const statusTxt = connected ? "Connected" : "Not Connected";
-        const actionTxt = connected ? "⚙ Settings" : "Connect";
+        const actionTxt = connected ? "Settings" : "Connect";
         return `<div class="pg-row" data-id="${p.id}">
-            <div class="pg-left">${PLUGIN_ICON[p.id] || `<div class="pg-ic">🔌</div>`}
+            <div class="pg-left">${PLUGIN_ICON[p.id] || `<div class="pg-ic">${icon("plug", "ic-lg")}</div>`}
                 <div class="pg-txt"><div class="pg-name">${esc(p.name)}</div><div class="muted small">${esc(p.desc)}</div></div></div>
             <div class="pg-right">
                 <span class="pg-status ${connected ? "on" : "off"}">${statusTxt}</span>
                 <button class="btn pg-action" data-act="${p.id}">${actionTxt}</button>
-                <button class="pg-kebab" data-keb="${p.id}">⋮</button>
+                <button class="pg-kebab" data-keb="${p.id}" aria-label="More options">${icon("dots")}</button>
             </div>
         </div>`;
     }).join("");
@@ -546,13 +1183,13 @@ async function loadPlugins() {
             <div class="pg-card-head"><h3>Installed Plugins</h3><p class="muted small">Manage and monitor your connected integrations.</p></div>
             <div class="pg-list">${rows}</div>
             <div class="pg-browse" id="pgBrowse">
-                <div class="pg-browse-ic">＋</div>
+                <div class="pg-browse-ic">${icon("plus", "ic-lg")}</div>
                 <div class="pg-txt"><div class="pg-name">Browse More Plugins</div><div class="muted small">Discover more integrations in our plugin marketplace.</div></div>
-                <span class="pg-chev">›</span>
+                <span class="pg-chev">${icon("chevR")}</span>
             </div>
         </div>
         <div class="pg-soon">
-            <div class="pg-left"><span class="pg-soon-ic">🧩</span>
+            <div class="pg-left"><span class="pg-soon-ic">${icon("plug", "ic-lg")}</span>
                 <div class="pg-txt"><div class="pg-name">More integrations coming soon</div><div class="muted small">We're working on bringing more of your favorite tools to Activity Tracker.</div></div></div>
             <button class="btn" id="pgRequest">Request Integration</button>
         </div>`;
@@ -655,7 +1292,7 @@ function renderMeetings() {
 
     // calendars
     $("#mtCalList").innerHTML = `
-        <div class="mt-cal ${mtGoogleOn ? "on" : ""}" data-cal="google"><span class="mt-cal-dot g"></span><span class="mt-cal-name">Google Calendar</span><span class="mt-cal-check">${mtGoogleOn ? "✓" : ""}</span></div>
+        <div class="mt-cal ${mtGoogleOn ? "on" : ""}" data-cal="google"><span class="mt-cal-dot g"></span><span class="mt-cal-name">Google Calendar</span><span class="mt-cal-check">${mtGoogleOn ? icon("check", "ic-sm") : ""}</span></div>
         <div class="mt-cal disabled"><span class="mt-cal-dot o"></span><span class="mt-cal-name">Outlook Calendar</span><span class="mt-cal-soon">soon</span></div>
         <div class="mt-cal disabled"><span class="mt-cal-dot p"></span><span class="mt-cal-name">Personal</span><span class="mt-cal-soon">soon</span></div>
         <div class="mt-cal disabled"><span class="mt-cal-dot h"></span><span class="mt-cal-name">Project calendar</span><span class="mt-cal-soon">soon</span></div>`;
@@ -666,7 +1303,7 @@ function renderMeetings() {
 
     if (!mtStatus || !mtStatus.connected) {
         $("#mtAgenda").innerHTML = `<div class="mt-empty">
-            <div class="mt-empty-ic">📅</div>
+            <div class="mt-empty-ic">${icon("calendar")}</div>
             <div class="mt-empty-title">Connect your calendar</div>
             <div class="muted">Connect Google Calendar in Plugins to see your meetings here.</div>
             <button class="btn primary" id="mtGoConnect" style="margin-top:14px">Go to Plugins</button></div>`;
@@ -675,7 +1312,7 @@ function renderMeetings() {
         return;
     }
     if (mtView === "calendar") {
-        $("#mtAgenda").innerHTML = `<div class="mt-empty"><div class="mt-empty-ic">▦</div><div class="mt-empty-title">Calendar (month) view</div><div class="muted">Coming soon — using Agenda for now.</div></div>`;
+        $("#mtAgenda").innerHTML = `<div class="mt-empty"><div class="mt-empty-ic">${icon("grid")}</div><div class="mt-empty-title">Calendar (month) view</div><div class="muted">Coming soon — using Agenda for now.</div></div>`;
         $("#mtFoot").textContent = ""; return;
     }
 
@@ -709,8 +1346,8 @@ function mtCard(ev) {
     const dateTop = showDate ? `<div class="mt-c-date">${s.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</div>` : "";
     const dur = durLabel(ev), pill = statusPill(ev);
     const meta = [];
-    if (ev.meet) meta.push("📹 Google Meet");
-    if (ev.location) meta.push("📍 " + esc(ev.location));
+    if (ev.meet) meta.push(`${icon("link", "ic-sm")} Google Meet`);
+    if (ev.location) meta.push(esc(ev.location));
     const av = (ev.attendees || []).slice(0, 3).map(a => `<span class="mt-av">${esc(a.initial)}</span>`).join("");
     const more = (ev.attendees || []).length > 3 ? `<span class="mt-av more">+${ev.attendees.length - 3}</span>` : "";
     return `<div class="mt-card">
@@ -722,7 +1359,7 @@ function mtCard(ev) {
             ${av ? `<div class="mt-avs">${av}${more}</div>` : ""}
         </div>
         <span class="mt-pill ${pill.cls}">${esc(pill.text)}</span>
-        ${safeUrl(ev.link) ? `<a class="mt-kebab" href="${esc(safeUrl(ev.link))}" target="_blank" rel="noopener" title="Open">↗</a>` : ""}
+        ${safeUrl(ev.link) ? `<a class="mt-kebab" href="${esc(safeUrl(ev.link))}" target="_blank" rel="noopener" title="Open" aria-label="Open meeting">${icon("link", "ic-sm")}</a>` : ""}
     </div>`;
 }
 

@@ -4,6 +4,9 @@ pywin32>=306
 pystray>=0.19
 Pillow>=10.0
 uiautomation>=2.0     # reads the browser address bar (exact site) via UI Automation
+# Now-playing mini player + cover-art theming. Reads the Windows media session
+# (SMTC), so Spotify needs no OAuth. Optional: the player hides itself if absent.
+winsdk>=1.0.0b10
 # Google Calendar plugin (Plugins tab) — optional; the plugin degrades gracefully
 # if these are missing.
 google-api-python-client>=2.0

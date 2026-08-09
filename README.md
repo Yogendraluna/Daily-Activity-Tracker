@@ -29,12 +29,31 @@ next day, and full history is kept.
 - Everything is stored **locally** in SQLite; each report is also saved as a
   readable Markdown file under `data/reports/`.
 
+## The dashboard
+
+A dark, keyboard-accessible dashboard on a true-black base:
+
+- **Today** — active/idle totals, a day-strip showing the whole working day as
+  one colour-coded band, a donut of time by category, and a live timeline.
+- **Reports** — the AI summary as an editable work log (tasks, sub-tasks,
+  statuses), time breakdown, per-day todos, and a date picker.
+- **Now playing** — a mini player for whatever Spotify (or any app) is playing,
+  read from the Windows media session. No OAuth, no network.
+- **Cover-art theming** — the accent colour is extracted from the current album
+  art and contrast-clamped, so the whole UI shifts with the music while text
+  stays readable. Drifting embers behind the UI take their colour from it too.
+
+Charts are hand-drawn SVG and the webfonts are vendored, so the dashboard works
+fully offline with no CDN and no charting dependency.
+
 ## Setup
 
 ```powershell
-cd E:\Script\AI_Todo
 pip install -r requirements.txt
 ```
+
+Windows only. `run.bat` picks an interpreter that actually has the dependencies,
+so a machine with several Pythons on `PATH` still launches correctly.
 
 ### AI summaries — local LM Studio (Gemma)
 
@@ -100,7 +119,9 @@ The dashboard lives at **http://127.0.0.1:8765**.
 ## Autostart
 
 Enable "Start on Login" from the tray menu (or the **Autostart** button on the
-dashboard) to have it launch automatically each time you turn on your PC.
+dashboard). This registers a logon-triggered **Scheduled Task** rather than an
+`HKCU\...\Run` entry — on machines with Fast Startup enabled (the Windows
+default) Run entries are silently skipped at logon, with no error anywhere.
 
 ## Files
 
@@ -113,11 +134,28 @@ dashboard) to have it launch automatically each time you turn on your PC.
 | `scheduler.py` | 6:30 PM auto-report + daily to-do carry-over |
 | `server.py` | Flask dashboard + JSON API |
 | `database.py` | SQLite storage |
-| `autostart.py` | Windows login registration |
-| `data/` | SQLite DB + Markdown reports (created on first run) |
+| `nowplaying.py` | Windows media session + cover-art palette extraction |
+| `browser_url.py` | Address-bar capture, with a hard timeout |
+| `applog.py` | File logging — `pythonw` has no console |
+| `autostart.py` | Windows logon registration (Scheduled Task) |
+| `data/` | SQLite DB, reports, logs (created on first run; gitignored) |
+
+Troubleshooting lives in `data/tracker.log`: startup, a 15-minute heartbeat,
+and a watchdog that reports (with a stack trace) if the tracker loop ever stalls.
 
 ## Privacy
 
-Everything runs and stays on your machine — including the AI summary, which
-uses your local LM Studio model. There are **no external network calls** at all.
-"# Daily-Activity-Tracker" 
+Everything runs and stays on your machine, including the AI summary, which uses
+your local LM Studio model. Fonts are vendored rather than loaded from a CDN,
+and now-playing data comes from the Windows media session rather than a web API.
+
+The only component that talks to the internet is the **optional** Google Calendar
+plugin, and only once you connect it. Your credentials and token live in `data/`,
+which is gitignored.
+
+## Third-party assets
+
+- Bundled webfonts (Fira Sans, Fira Code) are used under the SIL Open Font
+  License 1.1 — see `static/fonts/LICENSE.txt`.
+- `static/icons/gcal.png` is the Google Calendar logo, a Google trademark, used
+  to label the integration.

@@ -566,6 +566,64 @@ def test_clear():
     return jsonify({"ok": True, "cleared": day})
 
 
+# ---------------------------------------------------------------------------
+# Now playing (Windows media session) + cover-art theming
+# ---------------------------------------------------------------------------
+import nowplaying
+
+# Extracting a palette means decoding the artwork, so it is done once per track
+# and cached — the dashboard polls this endpoint every few seconds.
+_np_cache = {"key": None, "palette": None, "art": None}
+_NP_ACTIONS = {"playpause", "play", "pause", "next", "prev"}
+
+
+def _np_palette(key):
+    """Palette for the current track, decoding the artwork only when it changes."""
+    if key and _np_cache["key"] == key:
+        return _np_cache["palette"]
+    art = nowplaying.artwork()
+    palette = nowplaying.palette_for(art) if art else None
+    _np_cache.update(key=key, palette=palette, art=art)
+    return palette
+
+
+@app.route("/api/nowplaying")
+def api_nowplaying():
+    snap = nowplaying.snapshot()
+    track = snap.get("track")
+    snap["palette"] = _np_palette(track["key"]) if track else None
+    return jsonify(snap)
+
+
+@app.route("/api/nowplaying/art")
+def api_nowplaying_art():
+    """Cover art for the current track.
+
+    Keyed by ?k=<track key> purely so the browser caches per track; the bytes
+    always come from whatever is playing now.
+    """
+    snap = nowplaying.snapshot()
+    track = snap.get("track")
+    if not track:
+        return ("", 404)
+    _np_palette(track["key"])                      # populates the art cache
+    art = _np_cache["art"]
+    if not art:
+        return ("", 404)
+    from flask import Response
+    return Response(art, mimetype="image/jpeg", headers={
+        "Cache-Control": "private, max-age=300",
+    })
+
+
+@app.route("/api/nowplaying/control", methods=["POST"])
+def api_nowplaying_control():
+    action = (_body().get("action") or "").strip().lower()
+    if action not in _NP_ACTIONS:
+        return jsonify({"ok": False, "error": "unknown action"}), 400
+    return jsonify({"ok": nowplaying.control(action)})
+
+
 def run():
     from config import HOST, PORT
     app.run(host=HOST, port=PORT, threaded=True, use_reloader=False)
