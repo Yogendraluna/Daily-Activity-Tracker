@@ -624,6 +624,144 @@ def api_nowplaying_control():
     return jsonify({"ok": nowplaying.control(action)})
 
 
+# ---------------------------------------------------------------------------
+# Research links
+# ---------------------------------------------------------------------------
+MAX_CATEGORY = 60
+
+
+def _clean_category(v):
+    return (v or "").strip()[:MAX_CATEGORY] or "Uncategorised"
+
+
+@app.route("/api/links")
+def api_links():
+    return jsonify({"links": db.get_links(), "categories": db.link_categories()})
+
+
+@app.route("/api/links", methods=["POST"])
+def api_add_link():
+    """Save a pasted URL, fetching its title/description/favicon first.
+
+    The fetch is synchronous: it is one request the user explicitly triggered,
+    it is time-boxed inside linkmeta, and doing it here means the row is
+    complete the moment it is stored (no half-populated card, no retry queue).
+    """
+    import linkmeta
+    data = _body()
+    raw = (data.get("url") or "").strip()
+    if not raw:
+        return jsonify({"error": "No link provided."}), 400
+    try:
+        meta = linkmeta.fetch(raw)
+    except linkmeta.UnsafeURL as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception:
+        return jsonify({"error": "Could not read that link."}), 400
+
+    title = _clean_text(data.get("title")) or _clean_text(meta["title"])
+    category = _clean_category(data.get("category"))
+    now = time.time()
+    db.add_link_category(category, now)      # keep typed-in categories declared
+    db.add_link(
+        meta["final_url"], title, _clean_text(meta["description"]),
+        _clean_text(meta["site_name"]), category,
+        meta["icon"], meta["icon_mime"], now,
+        icon_dark=linkmeta.icon_is_dark(meta["icon"], meta["icon_mime"] or ""),
+    )
+    return jsonify({"links": db.get_links(), "categories": db.link_categories(),
+                    "warning": meta["error"]})
+
+
+@app.route("/api/links/<int:link_id>", methods=["POST"])
+def api_update_link(link_id):
+    data = _body()
+    title = _clean_text(data.get("title")) if "title" in data else None
+    category = _clean_category(data.get("category")) if "category" in data else None
+    db.update_link(link_id, title or None, category)
+    return jsonify({"links": db.get_links(), "categories": db.link_categories()})
+
+
+@app.route("/api/links/<int:link_id>/delete", methods=["POST"])
+def api_delete_link(link_id):
+    db.delete_link(link_id)
+    return jsonify({"links": db.get_links(), "categories": db.link_categories()})
+
+
+ICON_RETRY_AFTER = 15 * 60      # seconds; a dead host is not worth re-hitting sooner
+
+
+@app.route("/api/links/icons/retry", methods=["POST"])
+def api_retry_link_icons():
+    """Re-attempt favicons that failed to download.
+
+    Called when the Links tab is opened, so a favicon lost to a network blip
+    fixes itself on the next visit. Rate-limited per link via icon_tried_ts:
+    a site that simply has no favicon must not be re-fetched every time the
+    tab is shown. Failures are stamped too, so they back off the same way.
+    """
+    import linkmeta
+    now = time.time()
+    pending = db.links_missing_icons(now - ICON_RETRY_AFTER)
+    fixed = 0
+    for row in pending[:8]:                 # cap the work in one request
+        try:
+            meta = linkmeta.fetch(row["url"])
+            icon, mime = meta["icon"], meta["icon_mime"]
+        except Exception:
+            icon, mime = None, None
+        db.set_link_icon(row["id"], icon, mime,
+                         linkmeta.icon_is_dark(icon, mime or "") if icon else 0,
+                         now)
+        if icon:
+            fixed += 1
+    return jsonify({"checked": len(pending[:8]), "fixed": fixed,
+                    "links": db.get_links(), "categories": db.link_categories()})
+
+
+@app.route("/api/links/categories", methods=["POST"])
+def api_add_link_category():
+    name = _clean_category(_body().get("name"))
+    if name == "Uncategorised" and not (_body().get("name") or "").strip():
+        return jsonify({"error": "Give the category a name."}), 400
+    db.add_link_category(name, time.time())
+    return jsonify({"links": db.get_links(), "categories": db.link_categories()})
+
+
+@app.route("/api/links/categories/rename", methods=["POST"])
+def api_rename_link_category():
+    data = _body()
+    old = (data.get("from") or "").strip()
+    new = _clean_category(data.get("to"))
+    if not old or not (data.get("to") or "").strip():
+        return jsonify({"error": "Give the category a name."}), 400
+    if old != new:
+        db.rename_link_category(old, new, time.time())
+    return jsonify({"links": db.get_links(), "categories": db.link_categories()})
+
+
+@app.route("/api/links/categories/delete", methods=["POST"])
+def api_delete_link_category():
+    name = (_body().get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "No category given."}), 400
+    moved = db.delete_link_category(name, ts=time.time())
+    return jsonify({"links": db.get_links(), "categories": db.link_categories(),
+                    "moved": moved})
+
+
+@app.route("/api/links/<int:link_id>/icon")
+def api_link_icon(link_id):
+    """Favicon bytes captured when the link was saved. Served from the DB so
+    rendering the page never reaches out to a third-party host."""
+    icon, mime = db.get_link_icon(link_id)
+    if not icon:
+        return ("", 404)
+    from flask import Response
+    return Response(icon, mimetype=mime,
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
 def run():
     from config import HOST, PORT
     app.run(host=HOST, port=PORT, threaded=True, use_reloader=False)

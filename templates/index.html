@@ -76,6 +76,7 @@
             <button class="navitem active" data-tab="today" aria-label="Today"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg> <span>Today</span></button>
             <button class="navitem" data-tab="reports" aria-label="Reports"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg> <span>Reports</span></button>
             <button class="navitem" data-tab="meetings" aria-label="Meetings"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg> <span>Meetings</span></button>
+            <button class="navitem" data-tab="links" aria-label="Links"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg> <span>Links</span></button>
             <button class="navitem" data-tab="plugins" aria-label="Plugins"><svg class="ic" aria-hidden="true"><use href="#i-plug"/></svg> <span>Plugins</span></button>
             <button class="navitem" data-tab="test" aria-label="Test"><svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg> <span>Test</span></button>
         </nav>
@@ -331,6 +332,38 @@
             </section>
 
             <!-- ===================== PLUGINS ===================== -->
+            <section id="tab-links" class="tabpane">
+                <div class="plugins-head lk-head">
+                    <div>
+                        <h2>Research links</h2>
+                        <p class="muted small">Paste a URL — the title, description and icon are read from the page automatically.</p>
+                    </div>
+                    <button class="btn" id="lkNewCat" type="button">
+                        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-folder"/></svg><span>New category</span>
+                    </button>
+                </div>
+                <div class="card lk-add">
+                    <form id="lkForm" class="lk-form" autocomplete="off">
+                        <div class="lk-field lk-url">
+                            <svg class="ic lk-field-ic" aria-hidden="true"><use href="#i-link"/></svg>
+                            <input id="lkUrl" type="text" placeholder="https://example.com" aria-label="Link URL" required>
+                        </div>
+                        <div class="lk-field lk-cat">
+                            <svg class="ic lk-field-ic" aria-hidden="true"><use href="#i-folder"/></svg>
+                            <!-- free text + datalist: existing categories are offered, but a
+                                 new one can always be typed without a separate "manage" screen -->
+                            <input id="lkCat" list="lkCats" placeholder="Category" aria-label="Category" maxlength="60">
+                            <datalist id="lkCats"></datalist>
+                        </div>
+                        <button class="btn primary" id="lkSave" type="submit">
+                            <svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"/></svg><span>Save link</span>
+                        </button>
+                    </form>
+                    <div id="lkMsg" class="lk-msg" hidden></div>
+                </div>
+                <div id="linksView"></div>
+            </section>
+
             <section id="tab-plugins" class="tabpane">
                 <div class="plugins-head">
                     <h2>Plugins</h2>

@@ -61,6 +61,27 @@
        #0A0A0A to go back to fully solid cards. */
     --card-veil:   rgba(10, 10, 10, .84);
 
+    /* -- glass -----------------------------------------------------------
+       Frosted surfaces. The base is pure black and the ambient washes are
+       very low opacity, so a translucent veil barely moves text contrast
+       (--text stays ~16:1) while letting the album-art accent tint bleed
+       through. saturate() is what actually makes the tint read: blurring a
+       smooth gradient alone is close to a no-op, amplifying its colour is
+       not. Only three surfaces use these — chrome, cards, stats — because
+       every backdrop-filter is its own compositing layer. */
+    --glass-blur:   20px;
+    --glass-sat:    132%;
+    /* Panes are a LIGHT LIFT, not a dark veil. On a black page a darker
+       translucent fill is invisible by construction — it resolves toward the
+       colour it sits on (measured: 0.3/255 difference). Lifting off the black
+       instead gives a +11/255 step, which reads as a pane catching light. */
+    --glass-card:   rgba(255, 255, 255, .05);
+    /* Chrome has to OCCLUDE the content scrolling under it, so it keeps a dark
+       body — the blur is what turns that content into a smear. */
+    --glass-chrome: rgba(24, 24, 27, .62);
+    --glass-line:   rgba(255, 255, 255, .10);
+    --glass-spec:   rgba(255, 255, 255, .07);  /* top-edge light catch */
+
     /* -- text: neutral, no green cast ------------------------------------- */
     --text:        #EDEDED;
     --muted:       #9B9B9B;
@@ -150,11 +171,23 @@ body {
 }
 
 /* -- scrollbars ---------------------------------------------------------- */
-* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 99px; border: 3px solid var(--bg); }
-::-webkit-scrollbar-thumb:hover { background: var(--faint); }
+/* The thumb is translucent white so it belongs to the same glass language as
+   the panes. It is inset with a TRANSPARENT border + background-clip rather
+   than a solid --bg ring: a 3px pure-black ring punched a visible hole
+   straight through a frosted card. Stepper arrows are removed — they are
+   ~14px of chrome per end and nothing else here uses that idiom. */
+* { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+    background-color: rgba(255,255,255,.15);
+    border-radius: 99px;
+    border: 2px solid transparent;
+    background-clip: content-box;      /* keeps the inset gap see-through */
+}
+::-webkit-scrollbar-thumb:hover { background-color: rgba(255,255,255,.28); }
 
 /* -- icons: one sprite, currentColor, so they inherit theme + state ------- */
 .ic { width: 16px; height: 16px; flex-shrink: 0; stroke: currentColor; fill: none;
@@ -167,8 +200,13 @@ body {
 
 /* ===========================  SIDEBAR  ================================== */
 .sidebar {
-    background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
-    border-right: 1px solid var(--line);
+    /* The first ambient wash is anchored at 12% -8% — directly behind this
+       column — so a translucent rail is the one place the accent glow reads
+       without any extra decoration. Keeps the original top-to-bottom fade. */
+    background: linear-gradient(180deg, rgba(30,30,34,.66) 0%, rgba(12,12,14,.50) 100%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    border-right: 1px solid var(--glass-line);
     padding: var(--space-4) var(--space-3);
     display: flex; flex-direction: column; gap: var(--space-2);
 }
@@ -299,17 +337,23 @@ body {
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
 
 /* ===========================  TOPBAR  =================================== */
-.main { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+/* The scroll lives on .main, not .content, so the page genuinely passes
+   *underneath* the sticky topbar. That is what makes the frost mean
+   something — blurring a static gradient (the old sibling layout) looked
+   identical to no blur at all. */
+.main { display: flex; flex-direction: column; overflow-y: auto; min-width: 0; }
 .top {
     display: flex; justify-content: space-between; align-items: center; gap: var(--space-4);
     padding: var(--space-3) var(--space-5);
-    border-bottom: 1px solid var(--line);
-    background: rgba(8,8,8,.72); backdrop-filter: blur(12px);
-    position: relative; z-index: 5;
+    border-bottom: 1px solid var(--glass-line);
+    background: var(--glass-chrome);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    position: sticky; top: 0; z-index: 5;
 }
 .top-title { font-size: 15px; font-weight: 600; letter-spacing: -.15px; }
 .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.content { padding: var(--space-5); overflow-y: auto; flex: 1; }
+.content { padding: var(--space-5); flex: 1; }
 
 /* ===========================  BUTTONS  ================================== */
 .btn {
@@ -347,9 +391,13 @@ body {
 
 /* ===========================  CARDS  ==================================== */
 .card {
-    background: var(--card-veil); border: 1px solid var(--line);
+    background: var(--glass-card); border: 1px solid var(--glass-line);
     border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5);
-    margin-bottom: var(--space-4); box-shadow: var(--shadow);
+    margin-bottom: var(--space-4);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    /* inset hairline = the light catching the top edge of the pane */
+    box-shadow: var(--shadow), inset 0 1px 0 var(--glass-spec);
 }
 .card h3 { font-size: 13px; font-weight: 600; margin-bottom: var(--space-3); letter-spacing: -.1px; }
 .card-head { display: flex; justify-content: space-between; align-items: center;
@@ -370,11 +418,14 @@ body {
 @media (max-width: 900px) { .stat-row { grid-template-columns: repeat(2, 1fr); } }
 .stat {
     position: relative; overflow: hidden;
-    background: var(--card-veil); border: 1px solid var(--line); border-radius: var(--radius-lg);
+    background: var(--glass-card); border: 1px solid var(--glass-line); border-radius: var(--radius-lg);
     padding: var(--space-4); display: flex; flex-direction: column; gap: 6px;
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    /* no inset spec here: ::after already draws an accent hairline on this edge */
     box-shadow: var(--shadow); transition: border-color .18s, transform .18s;
 }
-.stat:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.stat:hover { border-color: rgba(255,255,255,.14); transform: translateY(-1px); }
 /* top hairline that picks up the accent */
 .stat::after {
     content: ""; position: absolute; inset: 0 0 auto 0; height: 1px;
@@ -410,8 +461,13 @@ body {
 }
 .donut-mid .dm-val { font: 600 21px var(--font-mono); letter-spacing: -.6px; }
 .donut-mid .dm-lab { font-size: 10px; color: var(--faint); text-transform: uppercase; letter-spacing: .09em; }
+/* `overflow: hidden auto`, not `overflow-y: auto`: when only one axis is set to
+   a non-visible value the other computes to `auto`, so a sub-pixel width
+   overshoot (the 8px vertical thumb is enough) spawns a horizontal bar. Every
+   label here already truncates with an ellipsis, so nothing becomes
+   unreachable by clamping the x axis. */
 .donut-legend { display: flex; flex-direction: column; gap: 7px; min-width: 0; flex: 1;
-                max-height: 168px; overflow-y: auto; }
+                max-height: 168px; overflow: hidden auto; }
 .dl-row { display: grid; grid-template-columns: 9px 1fr auto; align-items: center; gap: 9px; font-size: 12.5px; }
 .dl-dot { width: 9px; height: 9px; border-radius: 3px; }
 .dl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
@@ -433,19 +489,25 @@ body {
 .ds-empty { display: grid; place-items: center; height: 100%; color: var(--faint); font-size: 12px; }
 
 /* ===========================  PROJECTS  ================================= */
-.projlist { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; }
+.projlist { display: flex; flex-direction: column; max-height: 300px; overflow: hidden auto; }
 .proj {
     display: flex; justify-content: space-between; align-items: center; gap: var(--space-3);
     padding: 10px 2px; border-bottom: 1px solid var(--line);
 }
 .proj:last-child { border-bottom: none; }
-.proj-name { font-weight: 500; font-size: 13px; }
-.proj-app { color: var(--faint); font-size: 11.5px; font-family: var(--font-mono); }
+/* These were the one row type that could not shrink: a long project name
+   physically widened the row, which is what produced real horizontal
+   overflow rather than just a scrollbar-width rounding artefact. */
+.proj > :first-child { min-width: 0; }
+.proj-name { font-weight: 500; font-size: 13px;
+             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-app { color: var(--faint); font-size: 11.5px; font-family: var(--font-mono);
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-time { color: var(--text); font-family: var(--font-mono); font-size: 12.5px;
              font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* ===========================  TIMELINE  ================================= */
-.timeline { display: flex; flex-direction: column; max-height: 420px; overflow-y: auto; }
+.timeline { display: flex; flex-direction: column; max-height: 420px; overflow: hidden auto; }
 .tl {
     display: grid; grid-template-columns: 104px 10px 150px 1fr 62px; gap: var(--space-3);
     align-items: center; padding: 9px 4px; font-size: 12.5px;
@@ -501,7 +563,7 @@ select option { background: var(--surface-2); color: var(--text); }
 .rd-head { margin-bottom: var(--space-2); }
 .rd-head h3 { font: 500 10.5px var(--font-mono); text-transform: uppercase;
               letter-spacing: .1em; color: var(--faint); }
-.day-list { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 190px); overflow-y: auto; }
+.day-list { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 190px); overflow: hidden auto; }
 .day-item {
     text-align: left; border: 1px solid transparent; background: none; border-radius: 9px;
     padding: 8px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 1px;
@@ -912,6 +974,20 @@ select option { background: var(--surface-2); color: var(--text); }
     pointer-events: none; overflow: hidden;
     contain: strict;                      /* never let it affect page layout */
 }
+/* Motes sub-layer: one element to fade, so `idle` does not have to touch 51
+   nodes. inset:0 keeps it the same box as .embers, so every mote's absolute
+   position (and its `bottom: -8vh` launch point) is unchanged. */
+.ember-motes { position: absolute; inset: 0; transition: opacity .95s ease; }
+
+/* Playback stopped: the field settles out and freezes where it is.
+   The fade is ~1s on purpose — this is atmosphere dying down, not UI feedback,
+   so the 150-300ms interaction range would read as a light switch. Pausing the
+   animations (rather than only hiding them) also stops them ticking, so an
+   idle dashboard composites nothing. */
+.embers.idle .ember-motes { opacity: 0; }
+.embers.idle .ember,
+.embers.idle .ember > i { animation-play-state: paused; }
+
 .app { position: relative; z-index: 1; } /* content sits above the embers */
 
 /* Motion is split across two nested elements, one axis each.
@@ -1257,3 +1333,185 @@ select option { background: var(--surface-2); color: var(--text); }
        remove them entirely rather than leaving 22 frozen dots on screen. */
     .embers, .ember-base { display: none; }
 }
+
+/* ===========================  GLASS FALLBACKS  ==========================
+   Last in the file on purpose: @supports and @media carry no extra
+   specificity, so source order is what lets these win over the glass rules.
+   ===================================================================== */
+
+/* No backdrop-filter (older WebKit, some Linux GTK builds): a translucent
+   veil with nothing frosting behind it just looks washed out, so go solid. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .top      { background: rgba(8,8,8,.97); }
+    .sidebar  { background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%); }
+    .card,
+    .stat     { background: var(--card-veil); }
+}
+
+/* Users who ask the OS to cut transparency get opaque chrome. Blur is also
+   the most expensive thing on this page, so this doubles as the low-power
+   path. Borders stay visible so panels keep their edges. */
+@media (prefers-reduced-transparency: reduce) {
+    .top, .sidebar, .card, .stat {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    .top     { background: var(--surface); border-bottom-color: var(--line); }
+    .sidebar { background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+               border-right-color: var(--line); }
+    .card, .stat { background: var(--surface); border-color: var(--line); }
+    .card    { box-shadow: var(--shadow); }
+}
+
+/* ===========================  RESEARCH LINKS  =========================== */
+.lk-form { display: grid; grid-template-columns: minmax(0,1fr) 200px auto; gap: var(--space-3); }
+@media (max-width: 820px) { .lk-form { grid-template-columns: 1fr; } }
+
+.lk-field { position: relative; display: flex; align-items: center; min-width: 0; }
+.lk-field-ic { position: absolute; left: 11px; color: var(--faint); pointer-events: none; }
+.lk-field input {
+    width: 100%; min-width: 0;
+    background: var(--surface-2); border: 1px solid var(--line-strong);
+    color: var(--text); border-radius: 9px;
+    padding: 9px 12px 9px 34px; font: 400 13px var(--font-ui); min-height: 36px;
+}
+.lk-field input::placeholder { color: var(--faint); }
+.lk-field input:focus {
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+}
+#lkSave { justify-content: center; }
+
+.lk-msg { margin-top: var(--space-3); font-size: 12.5px; color: var(--muted); }
+.lk-msg.err  { color: var(--danger); }
+.lk-msg.warn { color: var(--warn, #FBBF24); }
+
+.lk-count {
+    font: 500 11px var(--font-mono); color: var(--faint);
+    background: var(--surface-2); border: 1px solid var(--line);
+    border-radius: 99px; padding: 2px 9px;
+}
+.lk-list { display: flex; flex-direction: column; }
+
+/* minmax(0,1fr) on the text column, not plain 1fr: a grid track's automatic
+   minimum is min-content, which would let a long title push the row wider than
+   the card instead of ellipsing. */
+.lk-row {
+    display: grid; grid-template-columns: 26px minmax(0,1fr) auto auto auto;
+    align-items: center; gap: var(--space-3);
+    padding: 10px 2px; border-bottom: 1px solid var(--line);
+}
+.lk-row:last-child { border-bottom: none; }
+
+.lk-ico { width: 26px; height: 26px; display: grid; place-items: center;
+          border-radius: 7px; background: var(--surface-2); border: 1px solid var(--line); }
+.lk-ico img { width: 16px; height: 16px; object-fit: contain; display: block; }
+.lk-ico .ic { width: 14px; height: 14px; color: var(--faint); }
+
+.lk-txt { min-width: 0; }
+.lk-name {
+    display: block; font-weight: 500; font-size: 13px; color: var(--text);
+    text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+a.lk-name:hover { color: var(--accent); text-decoration: underline; }
+.lk-desc {
+    color: var(--faint); font-size: 11.5px; margin-top: 1px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.lk-cat-sel {
+    background: var(--surface-2); color: var(--muted);
+    border: 1px solid var(--line); border-radius: 7px;
+    padding: 4px 8px; font: 400 11.5px var(--font-ui); cursor: pointer; max-width: 150px;
+}
+.lk-cat-sel:hover { color: var(--text); border-color: var(--line-strong); }
+.lk-cat-sel:focus { outline: none; border-color: var(--accent); }
+
+.lk-act {
+    background: none; border: none; cursor: pointer; color: var(--faint);
+    padding: 5px; border-radius: 6px; display: grid; place-items: center;
+    transition: color .15s, background .15s;
+}
+.lk-act:hover { color: var(--text); background: var(--surface-3); }
+.lk-act.danger:hover { color: var(--danger); background: var(--danger-soft); }
+
+.lk-empty { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-3) 0; }
+.lk-empty .ic { color: var(--faint); }
+.lk-empty-t { font-weight: 600; font-size: 13.5px; margin-bottom: 2px; }
+
+/* -- link categories: create / rename ------------------------------------- */
+.lk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.lk-head > div { min-width: 0; }
+#lkNewCat { flex-shrink: 0; }
+
+.lk-group-act { display: flex; align-items: center; gap: 4px; }
+
+/* The heading is interactive (double-click / Enter to rename), so it needs a
+   pointer and a real focus ring — an editable control that looks like static
+   text is only discoverable by accident. The pencil beside it is the visible
+   affordance; the double-click is the shortcut. */
+.lk-cat-name { cursor: text; border-radius: 6px; padding: 1px 4px; margin: -1px -4px;
+               transition: background .15s; }
+.lk-cat-name:hover { background: var(--surface-2); }
+.lk-cat-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.lk-cat-edit {
+    font: 600 13px var(--font-ui); color: var(--text);
+    background: var(--surface-2); border: 1px solid var(--accent);
+    border-radius: 6px; padding: 2px 6px; width: 200px; max-width: 46vw;
+}
+.lk-cat-edit:focus { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.lk-cat-empty { padding: 12px 2px; }
+
+/* -- favicon legibility ---------------------------------------------------
+   Many favicons are a black glyph on transparency because they were drawn for
+   a light browser tab; dropped straight onto this dark UI they disappear. The
+   server flags those, and only those get a light plate — tinting or inverting
+   every icon would wreck the ones that already have real colour. */
+.lk-ico.on-light {
+    background: #F2F2F3;
+    border-color: rgba(0,0,0,.14);
+}
+.lk-ico.on-light img { mix-blend-mode: multiply; }   /* kills any white fringe */
+
+/* -- drag a link between categories --------------------------------------- */
+.lk-row { cursor: grab; }
+.lk-row:active { cursor: grabbing; }
+.lk-row.dragging { opacity: .4; }
+/* The drop target lifts rather than flashing a colour: the card is already
+   translucent glass, so a border + inner glow reads without fighting it. */
+.lk-group.drop-on {
+    border-color: var(--accent);
+    box-shadow: var(--shadow), inset 0 0 0 1px var(--accent-line),
+                0 0 26px var(--accent-soft);
+}
+.lk-group.drop-on .lk-list { opacity: .55; }
+.lk-group.drop-on .lk-cat-empty { color: var(--accent); }
+
+/* The controls must not start a row drag of their own. */
+.lk-row .lk-cat-sel, .lk-row .lk-act { cursor: pointer; }
+
+/* -- category cards: two across ------------------------------------------
+   Categories are short, independent lists, so a full-width stack left most of
+   each row empty. Mirrors the .grid2 convention used elsewhere in the app.
+
+   align-items:start matters: grid items stretch to the tallest row by default,
+   which would pad a 2-link category out to match a 12-link neighbour and leave
+   a big dead gap under it. minmax(0,1fr) keeps a long title ellipsing instead
+   of forcing the track wider than its share. */
+#linksView {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+    align-items: start;
+}
+#linksView > .card { margin-bottom: 0; }        /* the grid gap owns the spacing */
+/* The empty-state card is a message, not a category — let it span. */
+#linksView > .card:has(.lk-empty) { grid-column: 1 / -1; }
+
+/* Same 900px breakpoint as .grid2 elsewhere, so the page collapses to one
+   column all at once rather than at two different widths. */
+@media (max-width: 900px) { #linksView { grid-template-columns: 1fr; } }
+/* A half-width card is narrower than a full one, so the category select has to
+   give up room first — the title is the part worth keeping legible. */
+@media (max-width: 1200px) { .lk-cat-sel { max-width: 104px; } }

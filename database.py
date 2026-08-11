@@ -118,6 +118,33 @@ def init_db():
                 key   TEXT PRIMARY KEY,
                 value TEXT
             );
+
+            /* Research links. The favicon is stored as bytes rather than as a
+               remote URL so the dashboard never phones a third-party server
+               while rendering — same reasoning as the cached album art, and it
+               keeps saved links working offline. */
+            CREATE TABLE IF NOT EXISTS links (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                url         TEXT    NOT NULL,
+                title       TEXT    NOT NULL,
+                description TEXT,
+                site_name   TEXT,
+                category    TEXT    NOT NULL DEFAULT 'Uncategorised',
+                icon        BLOB,
+                icon_mime   TEXT,
+                created_ts  REAL    NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_links_cat ON links(category);
+
+            /* Categories are their own rows, not just a string on each link, so
+               one can exist while empty — otherwise "create a category" has
+               nowhere to live until a link happens to use it, and renaming an
+               empty one is impossible. NOCASE keeps "3D" and "3d" from becoming
+               two piles of the same thing. */
+            CREATE TABLE IF NOT EXISTS link_categories (
+                name       TEXT PRIMARY KEY COLLATE NOCASE,
+                created_ts REAL NOT NULL
+            );
             """
         )
         # Migrations for databases created before these columns existed.
@@ -129,6 +156,14 @@ def init_db():
         acols = {r["name"] for r in conn.execute("PRAGMA table_info(activity)")}
         if "url" not in acols:
             conn.execute("ALTER TABLE activity ADD COLUMN url TEXT")
+        lcols = {r["name"] for r in conn.execute("PRAGMA table_info(links)")}
+        if "icon_dark" not in lcols:
+            # Whether the icon is a dark glyph, so the UI can plate it.
+            conn.execute("ALTER TABLE links ADD COLUMN icon_dark INTEGER NOT NULL DEFAULT 0")
+        if "icon_tried_ts" not in lcols:
+            # Last favicon attempt, so a retry can be rate-limited instead of
+            # re-hitting a dead host on every single page visit.
+            conn.execute("ALTER TABLE links ADD COLUMN icon_tried_ts REAL")
 
 
 # ---------------------------------------------------------------------------
@@ -491,3 +526,142 @@ def get_non_ai_report_days(prefix):
             (prefix + "%",),
         ).fetchall()
         return [r["day"] for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# research links
+# ---------------------------------------------------------------------------
+def add_link(url, title, description, site_name, category, icon, icon_mime, ts,
+             icon_dark=0):
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO links (url, title, description, site_name, category, "
+            "icon, icon_mime, icon_dark, created_ts, icon_tried_ts) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (url, title, description, site_name, category, icon, icon_mime,
+             int(icon_dark), ts, ts),
+        )
+        return cur.lastrowid
+
+
+def set_link_icon(link_id, icon, icon_mime, icon_dark, ts):
+    """Store (or re-store) a favicon. Always stamps icon_tried_ts, including on
+    failure, so the retry pass can back off instead of looping."""
+    with get_conn() as conn:
+        if icon:
+            conn.execute(
+                "UPDATE links SET icon=?, icon_mime=?, icon_dark=?, icon_tried_ts=? "
+                "WHERE id=?", (icon, icon_mime, int(icon_dark), ts, link_id))
+        else:
+            conn.execute("UPDATE links SET icon_tried_ts=? WHERE id=?", (ts, link_id))
+
+
+def links_missing_icons(before_ts):
+    """Links with no favicon that have not been retried since `before_ts`."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, url FROM links WHERE icon IS NULL "
+            "AND (icon_tried_ts IS NULL OR icon_tried_ts < ?)", (before_ts,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_links():
+    """Every saved link, newest first. The icon BLOB is deliberately excluded —
+    it is served separately by /api/links/<id>/icon so the list payload stays
+    small and the browser can cache each icon on its own."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, url, title, description, site_name, category, "
+            "created_ts, icon_dark, icon IS NOT NULL AS has_icon "
+            "FROM links ORDER BY created_ts DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_link(link_id):
+    with get_conn() as conn:
+        r = conn.execute(
+            "SELECT id, url, title, description, site_name, category, created_ts "
+            "FROM links WHERE id=?", (link_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def get_link_icon(link_id):
+    with get_conn() as conn:
+        r = conn.execute("SELECT icon, icon_mime FROM links WHERE id=?",
+                         (link_id,)).fetchone()
+        if not r or r["icon"] is None:
+            return None, None
+        return r["icon"], (r["icon_mime"] or "image/x-icon")
+
+
+def update_link(link_id, title=None, category=None):
+    sets, args = [], []
+    if title is not None:
+        sets.append("title=?"); args.append(title)
+    if category is not None:
+        sets.append("category=?"); args.append(category)
+    if not sets:
+        return
+    args.append(link_id)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE links SET {', '.join(sets)} WHERE id=?", args)
+
+
+def delete_link(link_id):
+    with get_conn() as conn:
+        conn.execute("DELETE FROM links WHERE id=?", (link_id,))
+
+
+def link_categories():
+    """Every category that should be shown: the declared ones plus any still
+    referenced by a link. The union matters because links saved before the
+    categories table existed (or imported another way) must not vanish from
+    the picker just because nobody declared them."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT name FROM link_categories "
+            "UNION SELECT DISTINCT category FROM links "
+            "ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+        return [r["name"] for r in rows]
+
+
+def add_link_category(name, ts):
+    """Declare a category. Idempotent — re-adding an existing name is a no-op
+    rather than an error, so the caller never has to check first."""
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO link_categories (name, created_ts) VALUES (?, ?) "
+            "ON CONFLICT(name) DO NOTHING", (name, ts))
+
+
+def rename_link_category(old, new, ts):
+    """Rename a category and carry every link across in one transaction.
+
+    Renaming onto an existing name merges the two, which is the useful
+    behaviour when fixing a near-duplicate ("3d" -> "3D").
+    """
+    with get_conn() as conn:
+        conn.execute("DELETE FROM link_categories WHERE name=?", (old,))
+        conn.execute(
+            "INSERT INTO link_categories (name, created_ts) VALUES (?, ?) "
+            "ON CONFLICT(name) DO NOTHING", (new, ts))
+        conn.execute("UPDATE links SET category=? WHERE category=?", (new, old))
+
+
+def delete_link_category(name, fallback="Uncategorised", ts=None):
+    """Drop a category. Its links are re-filed rather than deleted — losing
+    saved research because a folder was removed would be indefensible."""
+    with get_conn() as conn:
+        moved = conn.execute("SELECT COUNT(*) c FROM links WHERE category=?",
+                             (name,)).fetchone()["c"]
+        if moved:
+            conn.execute(
+                "INSERT INTO link_categories (name, created_ts) VALUES (?, ?) "
+                "ON CONFLICT(name) DO NOTHING", (fallback, ts or 0))
+            conn.execute("UPDATE links SET category=? WHERE category=?",
+                         (fallback, name))
+        conn.execute("DELETE FROM link_categories WHERE name=?", (name,))
+        return moved

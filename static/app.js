@@ -130,6 +130,13 @@ const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
     layer.setAttribute("aria-hidden", "true");
     layer.innerHTML = `<div class="ember-haze h1"></div><div class="ember-haze h2"></div>`;
 
+    // The motes get their own sub-layer so playback state can fade and freeze
+    // the entire field by toggling one class, rather than touching all 51
+    // elements (and without disturbing the haze, which is the ambient light
+    // the glass panes refract).
+    const motes = document.createElement("div");
+    motes.className = "ember-motes";
+
     const grain = document.createElement("div");
     grain.className = "ember-grain";
     grain.setAttribute("aria-hidden", "true");
@@ -166,9 +173,10 @@ const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
             // The mote itself lives in a child so rise and drift stay on
             // separate elements — see the two-element note in style.css.
             e.appendChild(document.createElement("i"));
-            layer.appendChild(e);
+            motes.appendChild(e);
         }
     }
+    layer.appendChild(motes);
 
     // All three sit at z-index 0, so paint order is DOM order and must end up
     // embers -> vignette -> grain (grain on top, over everything it textures).
@@ -358,6 +366,7 @@ document.querySelectorAll(".navitem").forEach(tab => {
         if (tab.dataset.tab === "test") loadTestState();
         if (tab.dataset.tab === "plugins") loadPlugins();
         if (tab.dataset.tab === "meetings") loadMeetings();
+        if (tab.dataset.tab === "links") loadLinks();
     });
 });
 
@@ -689,6 +698,17 @@ function paintProgress() {
     $("#plDur").textContent = dur > 0 ? mmss(dur) : "--:--";
 }
 
+/* The ember field is lit by the music. While something is actually playing the
+   motes rise and drift; when playback pauses — or there is no media session at
+   all — they settle out and freeze. That turns a decorative loop into motion
+   that reports state, and a paused field costs nothing to composite. The haze
+   is deliberately left drifting: it is the ambient light the glass refracts,
+   and freezing it too made the whole room look dead rather than quiet. */
+function setEmberActivity(playing) {
+    const layer = document.querySelector(".embers");   // absent under reduced-motion
+    if (layer) layer.classList.toggle("idle", !playing);
+}
+
 async function loadNowPlaying() {
     let d;
     try { d = await api("/api/nowplaying"); } catch (e) { return; }
@@ -699,12 +719,14 @@ async function loadNowPlaying() {
     // the app's own green rather than leaving a stale album colour behind.
     if (!t || !t.title) {
         player.hidden = true;
+        setEmberActivity(false);              // no media session -> field at rest
         if (npPainted !== null) { npKey = npPainted = null; applyPalette(null); }
         return;
     }
 
     player.hidden = false;
     player.classList.toggle("playing", !!d.playing);
+    setEmberActivity(!!d.playing);
     npState = { pos: t.position, dur: t.duration, playing: !!d.playing };
 
     if (t.key !== npKey) {                       // new track -> new text + art
@@ -1370,3 +1392,292 @@ document.querySelectorAll(".mt-vt").forEach(b => b.addEventListener("click", () 
     b.classList.add("active"); mtView = b.dataset.view; renderMeetings();
 }));
 
+
+// ---- RESEARCH LINKS -------------------------------------------------------
+// Everything rendered here (title, description, site name) came from a
+// third-party page, so every field goes through esc() and every href through
+// safeUrl() — a saved link is untrusted input that happens to live in our DB.
+let lkData = { links: [], categories: [] };
+
+async function loadLinks() {
+    try { lkData = await api("/api/links"); } catch (e) { return; }
+    renderLinks();
+    // A favicon lost to a network blip repairs itself on the next visit. Fired
+    // after the first paint so refetching never delays showing the list, and
+    // only when something is actually missing. The server rate-limits per link,
+    // so a site that simply has no favicon is not re-hit on every visit.
+    if (lkData.links.some(l => !l.has_icon)) {
+        try {
+            const r = await api("/api/links/icons/retry", { method: "POST" });
+            if (r && r.fixed) { lkData = r; renderLinks(); }
+        } catch (e) { /* offline — try again next time the tab is opened */ }
+    }
+}
+
+function lkRow(l) {
+    const href = safeUrl(l.url);
+    const icon = l.has_icon
+        ? `<img src="/api/links/${l.id}/icon" alt="" loading="lazy">`
+        : `<svg class="ic" aria-hidden="true"><use href="#i-window"/></svg>`;
+    // Category moves via a select, mirroring the status dropdown already used
+    // in the Work Done table, so re-filing a link needs no separate screen.
+    const opts = lkData.categories.map(c =>
+        `<option value="${esc(c)}"${c === l.category ? " selected" : ""}>${esc(c)}</option>`).join("");
+    const sub = l.description || l.site_name || "";
+    // A black-on-transparent favicon (drawn for a light browser tab) is
+    // invisible here, so those sit on a light plate. Detected server-side.
+    const plate = l.icon_dark ? " on-light" : "";
+    return `<div class="lk-row" data-id="${l.id}" draggable="true">
+        <span class="lk-ico${plate}">${icon}</span>
+        <div class="lk-txt">
+            ${href
+                ? `<a class="lk-name" href="${esc(href)}" target="_blank" rel="noopener noreferrer" draggable="false">${esc(l.title)}</a>`
+                : `<span class="lk-name">${esc(l.title)}</span>`}
+            ${sub ? `<div class="lk-desc">${esc(sub)}</div>` : ""}
+        </div>
+        <select class="lk-cat-sel" data-move="${l.id}" aria-label="Category">${opts}</select>
+        <button class="lk-act" data-edit="${l.id}" title="Rename" aria-label="Rename link">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg></button>
+        <button class="lk-act danger" data-del="${l.id}" title="Remove" aria-label="Remove link">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#i-trash"/></svg></button>
+    </div>`;
+}
+
+function renderLinks() {
+    $("#lkCats").innerHTML = lkData.categories
+        .map(c => `<option value="${esc(c)}"></option>`).join("");
+
+    if (!lkData.links.length && !lkData.categories.length) {
+        $("#linksView").innerHTML =
+            `<div class="card"><div class="lk-empty">
+                <svg class="ic ic-lg" aria-hidden="true"><use href="#i-link"/></svg>
+                <div><div class="lk-empty-t">No links saved yet</div>
+                <div class="muted small">Paste a URL above, or start with “New category”.</div></div>
+            </div></div>`;
+        return;
+    }
+
+    // Seed from the declared categories so an empty one still gets a card —
+    // that is the whole point of being able to create one up front.
+    const groups = new Map(lkData.categories.map(c => [c, []]));
+    for (const l of lkData.links) {
+        const k = l.category || "Uncategorised";
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(l);
+    }
+    const cats = [...groups.keys()].sort((a, b) => a.localeCompare(b));
+    $("#linksView").innerHTML = cats.map((cat, i) => {
+        const rows = groups.get(cat);
+        return `
+        <div class="card lk-group reveal" style="--i:${i}">
+            <div class="card-head">
+                <div class="card-title">
+                    <svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg>
+                    <!-- tabindex + Enter mirrors the double-click, so renaming is
+                         reachable from the keyboard and not hover/dblclick-only -->
+                    <h3 class="lk-cat-name" data-cat="${esc(cat)}" tabindex="0"
+                        title="Double-click to rename">${esc(cat)}</h3>
+                </div>
+                <div class="lk-group-act">
+                    <span class="lk-count">${rows.length}</span>
+                    <button class="lk-act" data-cat-edit="${esc(cat)}" title="Rename category" aria-label="Rename category ${esc(cat)}">
+                        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg></button>
+                    <button class="lk-act danger" data-cat-del="${esc(cat)}" title="Delete category" aria-label="Delete category ${esc(cat)}">
+                        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-trash"/></svg></button>
+                </div>
+            </div>
+            <div class="lk-list">${rows.length
+                ? rows.map(lkRow).join("")
+                : `<div class="lk-cat-empty muted small">No links here yet — save one with this category.</div>`}</div>
+        </div>`;
+    }).join("");
+
+    const view = $("#linksView");
+    view.querySelectorAll(".lk-cat-name").forEach(h => {
+        h.ondblclick = () => startCatRename(h, h.dataset.cat);
+        h.onkeydown = (e) => {
+            if (e.key === "Enter") { e.preventDefault(); startCatRename(h, h.dataset.cat); }
+        };
+    });
+    view.querySelectorAll("[data-cat-edit]").forEach(b => b.onclick = () => {
+        const h = view.querySelector(`.lk-cat-name[data-cat="${CSS.escape(b.dataset.catEdit)}"]`);
+        if (h) startCatRename(h, b.dataset.catEdit);
+    });
+    view.querySelectorAll("[data-cat-del]").forEach(b => b.onclick = async () => {
+        const name = b.dataset.catDel;
+        const n = (lkData.links || []).filter(l => l.category === name).length;
+        if (n && !confirm(`Delete “${name}”?\n\n${n} link(s) will move to Uncategorised — nothing is lost.`)) return;
+        const r = await api("/api/links/categories/delete", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name }),
+        });
+        lkData = r; renderLinks();
+        toast(r.moved ? `Category deleted · ${r.moved} link(s) moved` : "Category deleted");
+    });
+    view.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+        await api(`/api/links/${b.dataset.del}/delete`, { method: "POST" });
+        loadLinks();
+        toast("Link removed");
+    });
+    view.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => {
+        const l = lkData.links.find(x => String(x.id) === b.dataset.edit);
+        if (!l) return;
+        openModal({ title: "Rename link", label: "Name", value: l.title, okText: "Save" },
+            async (text) => {
+                if (!text.trim()) return;
+                await api(`/api/links/${l.id}`, {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ title: text.trim() }),
+                });
+                loadLinks();
+            });
+    });
+    view.querySelectorAll("[data-move]").forEach(s => s.onchange = async () => {
+        await api(`/api/links/${s.dataset.move}`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ category: s.value }),
+        });
+        loadLinks();
+    });
+
+    // ---- drag a link onto another category ------------------------------
+    // Layered on top of the per-row <select>, which stays as the accessible
+    // path: dragging is a mouse-only gesture, so it must never be the only way
+    // to move a link.
+    let dragId = null;
+    view.querySelectorAll(".lk-row").forEach(row => {
+        row.addEventListener("dragstart", (e) => {
+            dragId = row.dataset.id;
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", dragId);
+            row.classList.add("dragging");
+        });
+        row.addEventListener("dragend", () => {
+            dragId = null;
+            row.classList.remove("dragging");
+            view.querySelectorAll(".lk-group").forEach(g => g.classList.remove("drop-on"));
+        });
+    });
+    view.querySelectorAll(".lk-group").forEach(group => {
+        const cat = group.querySelector(".lk-cat-name").dataset.cat;
+        group.addEventListener("dragover", (e) => {
+            if (!dragId) return;                 // ignore files/text from outside
+            e.preventDefault();                  // required to allow the drop
+            e.dataTransfer.dropEffect = "move";
+            group.classList.add("drop-on");
+        });
+        group.addEventListener("dragleave", (e) => {
+            // relatedTarget is where the pointer went; ignore moves between
+            // children of this same card or the highlight flickers.
+            if (!group.contains(e.relatedTarget)) group.classList.remove("drop-on");
+        });
+        group.addEventListener("drop", async (e) => {
+            e.preventDefault();
+            group.classList.remove("drop-on");
+            const id = e.dataTransfer.getData("text/plain") || dragId;
+            if (!id) return;
+            const link = lkData.links.find(l => String(l.id) === String(id));
+            if (!link || link.category === cat) return;      // dropped where it already was
+            const r = await api(`/api/links/${id}`, {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ category: cat }),
+            });
+            lkData = r;
+            renderLinks();
+            toast(`Moved to “${cat}”`);
+        });
+    });
+}
+
+function lkMessage(text, kind) {
+    const el = $("#lkMsg");
+    if (!text) { el.hidden = true; return; }
+    el.hidden = false;
+    el.className = `lk-msg ${kind || ""}`;
+    el.textContent = text;
+}
+
+$("#lkForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const url = $("#lkUrl").value.trim();
+    if (!url) return;
+    const btn = $("#lkSave");
+    // The page is fetched server-side and can take a few seconds, so the button
+    // reports progress rather than leaving the click feeling ignored.
+    btn.disabled = true;
+    const label = btn.querySelector("span");
+    const original = label.textContent;
+    label.textContent = "Fetching…";
+    lkMessage("");
+    try {
+        const r = await api("/api/links", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url, category: $("#lkCat").value.trim() }),
+        });
+        if (r.error) { lkMessage(r.error, "err"); return; }
+        lkData = r;
+        renderLinks();
+        $("#lkUrl").value = "";
+        lkMessage(r.warning || "", "warn");
+        toast(r.warning ? "Saved (no page data)" : "Link saved");
+    } catch (err) {
+        lkMessage("Could not save that link.", "err");
+    } finally {
+        btn.disabled = false;
+        label.textContent = original;
+    }
+});
+
+/* Inline category rename. Swaps the heading for an input in place rather than
+   opening a modal: renaming is a one-word edit and a dialog for it costs more
+   attention than the edit itself. Enter commits, Escape reverts, blur commits
+   (so clicking away is not a silent data loss). */
+function startCatRename(h, current) {
+    if (h.querySelector("input")) return;              // already editing
+    const input = document.createElement("input");
+    input.className = "lk-cat-edit";
+    input.value = current;
+    input.maxLength = 60;
+    input.setAttribute("aria-label", "Category name");
+    h.textContent = "";
+    h.appendChild(input);
+    input.focus();
+    input.select();
+
+    let settled = false;
+    const finish = async (commit) => {
+        if (settled) return;
+        settled = true;
+        const next = input.value.trim();
+        if (!commit || !next || next === current) { renderLinks(); return; }
+        const r = await api("/api/links/categories/rename", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ from: current, to: next }),
+        });
+        if (r.error) { toast(r.error); renderLinks(); return; }
+        lkData = r;
+        renderLinks();
+        toast(`Renamed to “${next}”`);
+    };
+    input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter")  { e.preventDefault(); finish(true); }
+        if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener("blur", () => finish(true));
+}
+
+$("#lkNewCat").addEventListener("click", () => {
+    openModal({ title: "New category", label: "Name", placeholder: "e.g. 3D references",
+                okText: "Create" }, async (name) => {
+        if (!name.trim()) return;
+        const r = await api("/api/links/categories", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name.trim() }),
+        });
+        if (r.error) { toast(r.error); return; }
+        lkData = r;
+        renderLinks();
+        $("#lkCat").value = name.trim();        // pre-fill so the next save lands in it
+        toast("Category created");
+    });
+});
