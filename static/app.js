@@ -75,7 +75,14 @@ const catColor = (label) => `var(${CAT_ASSIGN.get(label) || catVar(label)})`;
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 /* Cursor spotlight: cards get --mx/--my so a soft pool of the accent tracks the
-   pointer. Reads are batched into one rAF frame to avoid layout thrash. */
+   pointer. Reads are batched into one rAF frame to avoid layout thrash.
+
+   The same pass also emits --edge-proximity and --cursor-angle, the two values
+   the border glow runs on (ported from React Bits' BorderGlow). Deriving them
+   here rather than in a second listener means one pointermove handler, one
+   getBoundingClientRect and one rAF for both effects — and because it is
+   delegated off document it keeps working for cards rendered later, which
+   matters when every list here re-renders on load. */
 (function spotlight() {
     let pending = null;
     document.addEventListener("pointermove", (e) => {
@@ -88,8 +95,26 @@ const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
             const { card, x, y } = pending;
             pending = null;
             const r = card.getBoundingClientRect();
-            card.style.setProperty("--mx", `${x - r.left}px`);
-            card.style.setProperty("--my", `${y - r.top}px`);
+            const lx = x - r.left, ly = y - r.top;
+            card.style.setProperty("--mx", `${lx}px`);
+            card.style.setProperty("--my", `${ly}px`);
+
+            // Edge proximity: 0 at the centre, 100 exactly on the border. The
+            // ratio is per-axis so it tracks the *rectangle*, not a circle —
+            // a wide card lights up on its long sides at the right distance.
+            const cx = r.width / 2, cy = r.height / 2;
+            const dx = lx - cx, dy = ly - cy;
+            const kx = dx !== 0 ? cx / Math.abs(dx) : Infinity;
+            const ky = dy !== 0 ? cy / Math.abs(dy) : Infinity;
+            const edge = Math.min(Math.max(1 / Math.min(kx, ky), 0), 1);
+
+            // Angle from centre, rotated so 0deg is the top edge, matching the
+            // conic-gradient mask's own origin.
+            let deg = Math.atan2(dy, dx) * (180 / Math.PI) + 90;
+            if (deg < 0) deg += 360;
+
+            card.style.setProperty("--edge-proximity", (edge * 100).toFixed(2));
+            card.style.setProperty("--cursor-angle", `${deg.toFixed(2)}deg`);
         });
     }, { passive: true });
 })();
@@ -367,6 +392,8 @@ document.querySelectorAll(".navitem").forEach(tab => {
         if (tab.dataset.tab === "plugins") loadPlugins();
         if (tab.dataset.tab === "meetings") loadMeetings();
         if (tab.dataset.tab === "links") loadLinks();
+        ntStopPolling();                       // never poll from another tab
+        if (tab.dataset.tab === "notes") { loadNotes(true); ntStartPolling(); }
     });
 });
 
@@ -810,38 +837,20 @@ let reportDays = [];        // list of days that have data, newest first
 let currentDay = null;
 const STATUS_OPTS = [["done", "Done"], ["in_progress", "In Progress"], ["pending", "Pending"]];
 
-function dayLabel(iso, todayIso) {
-    const d = new Date(iso + "T00:00:00");
-    const t = new Date(todayIso + "T00:00:00");
-    const diff = Math.round((t - d) / 86400000);
-    if (diff === 0) return "Today";
-    if (diff === 1) return "Yesterday";
-    return d.toLocaleDateString(undefined, { month: "short", day: "2-digit", year: "numeric" });
-}
-
 async function loadDays() {
     reportDays = await api("/api/days");
     const today = cachedToday || (await api("/api/status")).today;
     if (reportDays.length && !reportDays.includes(today)) reportDays.unshift(today);
     if (!reportDays.length) reportDays = [today];
 
-    $("#dayList").innerHTML = reportDays.map(d => `
-        <button class="day-item ${d === currentDay ? "active" : ""}" data-day="${d}">
-            <span class="di-label">${dayLabel(d, today)}</span>
-            <span class="di-date">${d}</span>
-        </button>`).join("");
-    $("#dayList").querySelectorAll(".day-item").forEach(b =>
-        b.onclick = () => loadReport(b.dataset.day));
-
     // Always reload so todos/tasks changed elsewhere show without a refresh.
     loadReport(reportDays.includes(currentDay) ? currentDay : reportDays[0]);
 }
 
+
 async function loadReport(day) {
     currentDay = day;
     updateDatePicker(day);
-    $("#dayList").querySelectorAll(".day-item").forEach(b =>
-        b.classList.toggle("active", b.dataset.day === day));
 
     const r = await api("/api/report/" + day);
     const today = cachedToday || (await api("/api/status")).today;
@@ -1680,4 +1689,140 @@ $("#lkNewCat").addEventListener("click", () => {
         $("#lkCat").value = name.trim();        // pre-fill so the next save lands in it
         toast("Category created");
     });
+});
+
+
+// ---- NOTES (LAN capture scratchpad) ---------------------------------------
+let ntData = { notes: [], keep: 20 };
+
+let ntSig = null;      // ids of what is currently on screen
+let ntTimer = null;
+
+async function loadNotes(force) {
+    let d;
+    try { d = await api("/api/notes"); } catch (e) { return; }
+    const sig = d.notes.map(function (n) { return n.id; }).join(",");
+    // Polling must not repaint a list that has not changed: it would fight
+    // whatever the user is doing (selecting text, mid-click) several times a
+    // minute for no reason.
+    if (!force && sig === ntSig) return;
+    const arrived = ntSig !== null && d.notes.length
+        && d.notes[0] && !(ntData.notes || []).some(function (n) { return n.id === d.notes[0].id; });
+    ntSig = sig;
+    ntData = d;
+    renderNotes();
+    if (arrived && d.notes[0].source === "phone") toast("New note from phone");
+}
+
+/* The Notes tab is an inbox, so it has to update while it is being looked at
+   — a note sent from the phone must appear without the user re-entering the
+   tab. Polling is scoped to exactly that: it runs only while this tab is the
+   open one and the window is visible, and stops the moment either is false, so
+   a dashboard left open all day on Today is not asking for notes at all. */
+function ntStartPolling() {
+    ntStopPolling();
+    ntTimer = setInterval(function () {
+        if (document.hidden) return;
+        loadNotes();
+    }, 3000);
+}
+
+function ntStopPolling() {
+    if (ntTimer) { clearInterval(ntTimer); ntTimer = null; }
+}
+
+function ntWhen(ts) {
+    const d = new Date(ts * 1000), diff = (Date.now() - d) / 1000;
+    if (diff < 60) return "just now";
+    if (diff < 3600) return Math.floor(diff / 60) + "m ago";
+    if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function renderNotes() {
+    $("#ntKeep").textContent = ntData.keep;
+    if (!ntData.notes.length) {
+        $("#notesView").innerHTML = '<div class="card"><div class="lk-empty">' +
+            '<svg class="ic ic-lg" aria-hidden="true"><use href="#i-inbox"/></svg>' +
+            '<div><div class="lk-empty-t">Nothing captured yet</div>' +
+            '<div class="muted small">Add one above, or open Phone setup to dictate from your phone.</div></div></div></div>';
+        return;
+    }
+    const rows = ntData.notes.map(function (n) {
+        return '<div class="nt-row">' +
+            '<div class="nt-txt">' + esc(n.text) + '</div>' +
+            '<span class="nt-meta">' + esc(n.source) + ' \u00b7 ' + ntWhen(n.created_ts) + '</span>' +
+            '<button class="lk-act" data-ntcopy="' + n.id + '" title="Copy" aria-label="Copy note">' +
+            '<svg class="ic ic-sm" aria-hidden="true"><use href="#i-file"/></svg></button>' +
+            '<button class="lk-act danger" data-ntdel="' + n.id + '" title="Delete" aria-label="Delete note">' +
+            '<svg class="ic ic-sm" aria-hidden="true"><use href="#i-trash"/></svg></button></div>';
+    }).join("");
+    $("#notesView").innerHTML = '<div class="card">' +
+        '<div class="card-head"><div class="card-title">' +
+        '<svg class="ic" aria-hidden="true"><use href="#i-inbox"/></svg><h3>Captured</h3></div>' +
+        '<button class="btn small ghost" id="ntClear">Clear all</button></div>' +
+        '<div class="nt-list">' + rows + '</div></div>';
+
+    const v = $("#notesView");
+    v.querySelectorAll("[data-ntdel]").forEach(function (b) {
+        b.onclick = async function () {
+            ntData = await api("/api/notes/" + b.dataset.ntdel + "/delete", { method: "POST" });
+            renderNotes(); toast("Note removed");
+        };
+    });
+    v.querySelectorAll("[data-ntcopy]").forEach(function (b) {
+        b.onclick = async function () {
+            const n = ntData.notes.find(function (x) { return String(x.id) === b.dataset.ntcopy; });
+            if (!n) return;
+            try { await navigator.clipboard.writeText(n.text); toast("Copied"); }
+            catch (e) { toast("Could not copy"); }
+        };
+    });
+    $("#ntClear").onclick = async function () {
+        if (!confirm("Remove all captured notes?")) return;
+        const r = await api("/api/notes/clear", { method: "POST" });
+        ntData = Object.assign({}, ntData, r);
+        renderNotes(); toast("Cleared");
+    };
+}
+
+$("#ntForm").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    const text = $("#ntText").value.trim();
+    if (!text) return;
+    const r = await api("/api/notes", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text }),
+    });
+    if (r.error) { toast(r.error); return; }
+    ntData = Object.assign({}, ntData, r);
+    $("#ntText").value = "";
+    renderNotes();
+});
+
+$("#ntPair").addEventListener("click", async function () {
+    const box = $("#ntPairBox");
+    if (!box.hidden) { box.hidden = true; return; }
+    let d;
+    try { d = await api("/api/lan/pair"); } catch (e) { return; }
+    box.hidden = false;
+    box.innerHTML = d.enabled
+        ? '<div class="nt-pair-t">Open this on your phone</div>' +
+          '<code class="nt-url">' + esc(d.url) + '</code>' +
+          '<button class="btn small" id="ntCopyUrl">Copy link</button>' +
+          '<div class="muted small nt-pair-h">Same Wi-Fi only. Tap the text box, then the microphone on your phone keyboard.</div>'
+        : '<div class="nt-pair-t">Phone capture is off</div>' +
+          '<div class="muted small nt-pair-h">The dashboard only listens on this computer. To let your phone reach it, start the app with ' +
+          '<code>AI_TODO_LAN=1</code> &mdash; only the capture page is exposed, and it still needs the pairing token.</div>';
+    const c = $("#ntCopyUrl");
+    if (c) c.onclick = async function () {
+        try { await navigator.clipboard.writeText(d.url); toast("Link copied"); }
+        catch (e) { toast("Could not copy"); }
+    };
+});
+
+
+// Returning to the window should not wait out a poll interval.
+document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && ntTimer) loadNotes();
 });

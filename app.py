@@ -79,7 +79,93 @@ def _make_icon_image(px=64):
     return img.resize((px, px), Image.LANCZOS)
 
 
+def _find_dashboard_window():
+    """hwnd of a browser window already showing the dashboard, or None.
+
+    A browser puts its *active* tab's title into the window title, so a window
+    called "Daily Activity Tracker - Brave" is our page. The owning process is
+    checked as well: the title on its own would also match a terminal or editor
+    that merely has the app's name in it.
+    """
+    try:
+        import psutil
+        import win32gui
+        import win32process
+    except Exception:
+        return None
+    from classifier import BROWSER_EXES
+
+    found = []
+
+    def _visit(hwnd, _arg):
+        try:
+            if not win32gui.IsWindowVisible(hwnd):
+                return
+            if APP_NAME not in (win32gui.GetWindowText(hwnd) or ""):
+                return
+            _tid, pid = win32process.GetWindowThreadProcessId(hwnd)
+            if pid and psutil.Process(pid).name().lower() in BROWSER_EXES:
+                found.append(hwnd)
+        except Exception:
+            pass          # a window that vanished mid-enumeration is not fatal
+
+    try:
+        win32gui.EnumWindows(_visit, None)
+    except Exception:
+        return None
+    return found[0] if found else None
+
+
+def _focus_window(hwnd):
+    """Raise `hwnd`. Windows blocks SetForegroundWindow from a process that is
+    not already in the foreground, so briefly attach to the input queue of
+    whatever *is* — the documented way to be allowed to do this."""
+    try:
+        import win32api
+        import win32con
+        import win32gui
+        import win32process
+    except Exception:
+        return False
+    try:
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        current = win32gui.GetForegroundWindow()
+        if current == hwnd:
+            return True
+        mine = win32api.GetCurrentThreadId()
+        theirs = win32process.GetWindowThreadProcessId(current)[0] if current else 0
+        attached = False
+        if theirs and theirs != mine:
+            try:
+                win32process.AttachThreadInput(theirs, mine, True)
+                attached = True
+            except Exception:
+                pass
+        try:
+            win32gui.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                try:
+                    win32process.AttachThreadInput(theirs, mine, False)
+                except Exception:
+                    pass
+        return win32gui.GetForegroundWindow() == hwnd
+    except Exception:
+        return False
+
+
 def _open_dashboard():
+    """Focus the dashboard if a browser already has it open, else open it.
+
+    Every launch and every tray "Open Dashboard" used to leave behind another
+    identical tab, and the single-instance path exists precisely to be hit over
+    and over. Falls back to opening a tab whenever the window cannot be found
+    or cannot be raised, so the command never silently does nothing.
+    """
+    hwnd = _find_dashboard_window()
+    if hwnd and _focus_window(hwnd):
+        return
     webbrowser.open(DASHBOARD_URL)
 
 

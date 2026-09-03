@@ -98,4 +98,7 @@ LM_STUDIO_FALLBACK_MODEL = os.environ.get(
 # Local generation can be slow; give it room (seconds).
 LM_STUDIO_TIMEOUT = int(os.environ.get("LM_STUDIO_TIMEOUT", "180"))
 
+# How many captured notes to keep. A scratchpad, not an archive.
+NOTE_KEEP = _env_int("AI_TODO_NOTE_KEEP", 20)
+
 APP_NAME = "Daily Activity Tracker"

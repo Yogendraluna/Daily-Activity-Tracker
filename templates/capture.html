@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex, nofollow">
+<title>Send to PC</title>
+<!-- Everything is inline on purpose: /static is not a capture path, so this
+     page must not depend on the dashboard's CSS or JS to work on the phone. -->
+<style>
+  :root{
+    --bg:#0a0a0b; --surface:#141416; --surface-2:#1c1c1f; --line:#2a2a2e;
+    --text:#ededed; --muted:#9b9b9b; --faint:#6f6f6f; --accent:#4ade80; --on-accent:#0a0a0a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{
+    background:var(--bg);color:var(--text);
+    font:400 16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    /* keeps the composer clear of the home indicator / gesture bar */
+    padding:20px 16px calc(20px + env(safe-area-inset-bottom));
+    max-width:640px;margin:0 auto;
+  }
+  header{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:16px}
+  h1{font-size:17px;font-weight:600;letter-spacing:-.2px}
+  .hint{color:var(--faint);font-size:12px}
+  /* 16px min or iOS zooms the page when the field is focused */
+  textarea{
+    width:100%;min-height:150px;resize:vertical;
+    background:var(--surface);border:1px solid var(--line);border-radius:14px;
+    color:var(--text);padding:14px;font:inherit;font-size:16px;
+  }
+  textarea:focus{outline:none;border-color:var(--accent)}
+  textarea::placeholder{color:var(--faint)}
+  .row{display:flex;gap:10px;margin-top:12px}
+  button{
+    font:inherit;font-size:15px;font-weight:600;border-radius:12px;cursor:pointer;
+    /* 52px: comfortably past the 44px minimum touch target, one-handed */
+    min-height:52px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);
+  }
+  #send{flex:1;background:var(--accent);color:var(--on-accent);border-color:transparent}
+  #send:disabled{opacity:.5}
+  #clear{width:96px}
+  #msg{margin-top:12px;font-size:13px;color:var(--muted);min-height:18px}
+  #msg.err{color:#f87171}
+  h2{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;
+     color:var(--faint);margin:26px 0 10px}
+  li{list-style:none;background:var(--surface);border:1px solid var(--line);
+     border-radius:12px;padding:11px 13px;margin-bottom:8px}
+  .meta{color:var(--faint);font-size:11px;margin-top:5px;display:flex;gap:8px}
+  .empty{color:var(--faint);font-size:13px}
+  .guide{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+         padding:12px 14px;margin-bottom:14px;font-size:14px;line-height:1.7}
+  .guide b{color:var(--accent);font-weight:700;margin-right:4px}
+  .guide .kbd{display:inline-block;background:var(--surface-2);border:1px solid var(--line);
+              border-radius:6px;padding:1px 6px;font-size:13px}
+  .callout{background:#1a1508;border:1px solid #6b5a1e;border-radius:14px;
+           padding:12px 14px;margin-bottom:14px;font-size:13.5px;line-height:1.6;color:#e8dcc0}
+  .callout-t{font-weight:700;margin-bottom:4px;color:#fbbf24}
+  .callout .path{margin-top:7px;background:#0f0c04;border:1px solid #6b5a1e;border-radius:9px;
+                 padding:8px 10px;font-size:13px}
+  .callout .path b{color:#fbbf24}
+  .callout-s{margin-top:8px;font-size:12px;color:#b9ad92}
+  #mic{display:none;width:56px;font-size:20px}
+  #mic.on{background:#f87171;color:#0a0a0a;border-color:transparent}
+</style>
+</head>
+<body>
+<header>
+  <h1>Send to PC</h1>
+</header>
+
+<!-- The mic lives on the phone's keyboard, not on this page: a web page can
+     only open the microphone over HTTPS, and this is plain http on the LAN.
+     So the instructions have to point at the keyboard explicitly. -->
+<div class="guide" id="guide">
+  <div><b>1</b> Tap the box below to bring up the keyboard</div>
+  <div><b>2</b> Tap the <span class="kbd">&#127908;</span> key on the keyboard, then speak</div>
+  <div><b>3</b> Tap <span class="kbd">Send</span></div>
+</div>
+
+<!-- On iOS the dictation key is not drawn at all unless Dictation is enabled,
+     and its position moves between iOS versions - so this is a callout rather
+     than a footnote, and it does not claim where the key sits. -->
+<div class="callout" id="nomic">
+  <div class="callout-t">No <span class="kbd">&#127908;</span> on your keyboard?</div>
+  <div>iOS hides that key completely until dictation is switched on. Turn it on once:</div>
+  <div class="path"><b>Settings</b> &rsaquo; <b>General</b> &rsaquo; <b>Keyboard</b> &rsaquo; scroll down &rsaquo; <b>Enable Dictation</b></div>
+  <div class="callout-s">Then come back and tap the box &mdash; the key appears in the keyboard's bottom row.
+  Still missing? Check <b>Settings &rsaquo; Screen&nbsp;Time &rsaquo; Content&nbsp;&amp;&nbsp;Privacy Restrictions</b>,
+  which can block dictation, and note that some third&#8209;party keyboards have their own mic instead.</div>
+</div>
+
+<textarea id="t" placeholder="Speak or type…" autocomplete="off" autocapitalize="sentences"></textarea>
+<div class="row">
+  <button id="mic" type="button" aria-label="Dictate">&#127908;</button>
+  <button id="send">Send</button>
+  <button id="clear" type="button">Clear</button>
+</div>
+<div id="msg"></div>
+
+<h2>Recent</h2>
+<ul id="list"><li class="empty">Nothing yet.</li></ul>
+
+<script>
+// The token arrives in the URL once, then lives in localStorage so a bookmark
+// without ?k= keeps working and the token stays out of later history entries.
+// The server sets the token as a cookie when it serves this page, so the
+// browser carries it on every later request including a plain reload. The
+// header below is kept only as a belt-and-braces for the fetch calls.
+const KEY = "aitodo_note_token";
+const fromUrl = new URLSearchParams(location.search).get("k");
+if (fromUrl) { try { localStorage.setItem(KEY, fromUrl); } catch (e) {} }
+let token = fromUrl || (() => { try { return localStorage.getItem(KEY); } catch (e) { return null; } })();
+// The URL is NOT rewritten: if the cookie is ever cleared, ?k= in the address
+// bar or a bookmark is the only way back in.
+
+const $ = s => document.querySelector(s);
+const esc = s => (s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const api = (p, o) => fetch(p, {...o, headers: {...(o && o.headers), "X-Note-Token": token}});
+
+function when(ts) {
+  const d = new Date(ts * 1000), diff = (Date.now() - d) / 1000;
+  if (diff < 60) return "just now";
+  if (diff < 3600) return Math.floor(diff / 60) + "m ago";
+  if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
+  return d.toLocaleDateString();
+}
+
+function render(notes) {
+  $("#list").innerHTML = notes.length
+    ? notes.map(n => `<li><div>${esc(n.text)}</div>
+        <div class="meta"><span>${when(n.created_ts)}</span><span>${esc(n.source)}</span></div></li>`).join("")
+    : `<li class="empty">Nothing yet.</li>`;
+}
+
+async function load() {
+  try {
+    const r = await api("/api/notes");
+    if (!r.ok) { msg("Not paired — reopen the link from your PC.", true); return; }
+    render((await r.json()).notes);
+  } catch (e) { msg("Can't reach the PC. Same Wi-Fi?", true); }
+}
+
+function msg(t, err) { const m = $("#msg"); m.textContent = t || ""; m.className = err ? "err" : ""; }
+
+$("#send").addEventListener("click", async () => {
+  const text = $("#t").value.trim();
+  if (!text) return;
+  const b = $("#send");
+  b.disabled = true; b.textContent = "Sending…";
+  try {
+    const r = await api("/api/notes", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text}),
+    });
+    const d = await r.json();
+    if (!r.ok) { msg(d.error || "Could not send.", true); }
+    else { $("#t").value = ""; render(d.notes); msg("Sent to PC"); }
+  } catch (e) { msg("Can't reach the PC. Same Wi-Fi?", true); }
+  finally { b.disabled = false; b.textContent = "Send"; }
+});
+
+$("#clear").addEventListener("click", () => { $("#t").value = ""; $("#t").focus(); msg(""); });
+
+// In-page dictation, when the browser will allow it. Both the Speech API and
+// getUserMedia are gated on a secure context, so over http:// on the LAN this
+// stays hidden and the keyboard mic is the route. If this is ever served over
+// HTTPS the button simply appears — no other change needed.
+(function speech() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR || !window.isSecureContext) return;      // keyboard mic it is
+  const btn = $("#mic");
+  btn.style.display = "block";
+  $("#guide").querySelector("div:nth-child(2)").innerHTML =
+    '<b>2</b> Tap the <span class="kbd">&#127908;</span> button below, then speak';
+  const nm = $("#nomic"); if (nm) nm.style.display = "none";   // in-page mic works, so the tip is noise
+
+  const rec = new SR();
+  rec.continuous = true; rec.interimResults = true; rec.lang = navigator.language || "en-US";
+  let running = false, base = "";
+
+  rec.onresult = (e) => {
+    let finalTxt = "", interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) finalTxt += r[0].transcript; else interim += r[0].transcript;
+    }
+    if (finalTxt) base = (base + " " + finalTxt).trim();
+    $("#t").value = (base + " " + interim).trim();
+  };
+  rec.onerror = (e) => { msg("Mic: " + e.error, true); stop(); };
+  rec.onend = () => { if (running) stop(); };
+
+  function start() { base = $("#t").value.trim(); running = true; btn.classList.add("on"); msg("Listening\u2026"); try { rec.start(); } catch (err) {} }
+  function stop() { running = false; btn.classList.remove("on"); msg(""); try { rec.stop(); } catch (err) {} }
+  btn.addEventListener("click", () => running ? stop() : start());
+})();
+
+load();
+// Refresh when the page comes back to the foreground, not on a timer: a phone
+// in a pocket should not be polling a laptop every few seconds.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+</script>
+</body>
+</html>

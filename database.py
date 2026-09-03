@@ -136,6 +136,16 @@ def init_db():
             );
             CREATE INDEX IF NOT EXISTS idx_links_cat ON links(category);
 
+            /* Notes captured from another device on the LAN (phone dictation)
+               or typed on the dashboard. A rolling buffer, not an archive —
+               trimmed to the newest NOTE_KEEP so it stays a scratchpad. */
+            CREATE TABLE IF NOT EXISTS notes (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                text       TEXT    NOT NULL,
+                source     TEXT    NOT NULL DEFAULT 'phone',
+                created_ts REAL    NOT NULL
+            );
+
             /* Categories are their own rows, not just a string on each link, so
                one can exist while empty — otherwise "create a category" has
                nowhere to live until a link happens to use it, and renaming an
@@ -665,3 +675,41 @@ def delete_link_category(name, fallback="Uncategorised", ts=None):
                          (fallback, name))
         conn.execute("DELETE FROM link_categories WHERE name=?", (name,))
         return moved
+
+
+# ---------------------------------------------------------------------------
+# notes (LAN capture scratchpad)
+# ---------------------------------------------------------------------------
+def add_note(text, source, ts, keep):
+    """Store a note and drop anything past the newest `keep`.
+
+    Trimming happens on write rather than on read so the table cannot grow
+    unbounded from a device left dictating into it.
+    """
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO notes (text, source, created_ts) VALUES (?,?,?)",
+            (text, source, ts))
+        conn.execute(
+            "DELETE FROM notes WHERE id NOT IN "
+            "(SELECT id FROM notes ORDER BY created_ts DESC, id DESC LIMIT ?)",
+            (keep,))
+        return cur.lastrowid
+
+
+def get_notes(limit=50):
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, text, source, created_ts FROM notes "
+            "ORDER BY created_ts DESC, id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def delete_note(note_id):
+    with get_conn() as conn:
+        conn.execute("DELETE FROM notes WHERE id=?", (note_id,))
+
+
+def clear_notes():
+    with get_conn() as conn:
+        conn.execute("DELETE FROM notes")

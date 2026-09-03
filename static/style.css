@@ -557,22 +557,9 @@ body {
 select option { background: var(--surface-2); color: var(--text); }
 
 /* ===========================  REPORTS LAYOUT  =========================== */
-.reports-layout { display: grid; grid-template-columns: 194px 1fr; gap: var(--space-5); align-items: start; }
-@media (max-width: 980px) { .reports-layout { grid-template-columns: 1fr; } .report-days { display: none; } }
-.report-days { position: sticky; top: 0; }
-.rd-head { margin-bottom: var(--space-2); }
-.rd-head h3 { font: 500 10.5px var(--font-mono); text-transform: uppercase;
-              letter-spacing: .1em; color: var(--faint); }
-.day-list { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 190px); overflow: hidden auto; }
-.day-item {
-    text-align: left; border: 1px solid transparent; background: none; border-radius: 9px;
-    padding: 8px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 1px;
-    color: var(--muted); transition: background .15s, color .15s;
-}
-.day-item:hover { background: var(--surface-2); color: var(--text); }
-.day-item.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
-.di-label { font-weight: 500; font-size: 13px; }
-.di-date { font-size: 10.5px; color: var(--faint); font-family: var(--font-mono); }
+/* Single column: the day picker in the report header is the only date
+   control now, so there is no rail beside the report. */
+.reports-layout { display: block; }
 
 .report-head { display: flex; justify-content: space-between; align-items: flex-start;
                gap: var(--space-3); margin-bottom: var(--space-4); flex-wrap: wrap; }
@@ -1300,8 +1287,6 @@ select option { background: var(--surface-2); color: var(--text); }
 .toast.show { transform: translateX(-50%) translateY(0) scale(1); }
 
 /* -- day list + report cards ----------------------------------------------- */
-.day-item { transition: background .18s, color .18s, transform .28s var(--ease-expo); }
-.day-item:hover { transform: translateX(3px); }
 .dp-day { transition: background .18s, color .18s, transform .28s var(--ease-spring); }
 .dp-day:hover:not(.sel) { transform: scale(1.14); }
 
@@ -1515,3 +1500,167 @@ a.lk-name:hover { color: var(--accent); text-decoration: underline; }
 /* A half-width card is narrower than a full one, so the category select has to
    give up room first — the title is the part worth keeping legible. */
 @media (max-width: 1200px) { .lk-cat-sel { max-width: 104px; } }
+
+
+/* ===================  BORDER GLOW  (ported from React Bits) ===============
+   The React original is a wrapper component with three extra DOM layers. This
+   app is vanilla + Flask with no build step, and its cards are re-rendered
+   constantly from JS, so a wrapper would have to be re-created on every render.
+   Ported instead to one pseudo-element driven by two custom properties that
+   the existing spotlight handler already computes:
+
+     --edge-proximity  0 at the card's centre, 100 on its border
+     --cursor-angle    bearing from centre, 0deg = top
+
+   .card::after is the only free pseudo-element here (::before is the cursor
+   spotlight; .stat uses both, and its overflow:hidden would clip the halo
+   anyway) so .stat is deliberately left out.
+
+   The glow is mixed from --accent rather than the component's fixed palette,
+   so it stays tied to the album-art theming instead of introducing a second,
+   unrelated colour story. */
+.card {
+    --edge-proximity: 0;
+    --cursor-angle: 45deg;
+    --edge-sensitivity: 34;      /* how near the border the pointer must get */
+    --cg-strength: 1;
+}
+.card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: -1;                 /* behind the card's own translucent fill */
+
+    /* One ring, drawn entirely with spreads so no second element is needed.
+       Box-shadow paints outside the border box, which is what gives the halo. */
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--accent) 85%, transparent),
+        0 0 3px 0 color-mix(in srgb, var(--accent) 50%, transparent),
+        0 0 8px 0 color-mix(in srgb, var(--accent) 38%, transparent),
+        0 0 18px 0 color-mix(in srgb, var(--accent) 26%, transparent),
+        0 0 34px 2px color-mix(in srgb, var(--accent) 16%, transparent),
+        0 0 62px 4px color-mix(in srgb, var(--accent) 9%, transparent);
+
+    /* The cone that follows the pointer. mask-size is deliberately larger than
+       the box: at the default `auto` the mask stops at the border box and
+       clips off the very halo the shadows just drew. */
+    -webkit-mask-image: conic-gradient(from var(--cursor-angle) at center,
+        black 2.5%, transparent 12%, transparent 88%, black 97.5%);
+    mask-image: conic-gradient(from var(--cursor-angle) at center,
+        black 2.5%, transparent 12%, transparent 88%, black 97.5%);
+    -webkit-mask-size: 400% 400%; mask-size: 400% 400%;
+    -webkit-mask-position: center; mask-position: center;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+
+    /* Nothing until the pointer is within --edge-sensitivity of the border,
+       then ramps to full at the edge itself. */
+    opacity: calc(var(--cg-strength) *
+        (var(--edge-proximity) - var(--edge-sensitivity)) / (100 - var(--edge-sensitivity)));
+    transition: opacity .25s ease-out;
+}
+/* Leaving the card fades out slowly; arriving is quick. Exit slower than enter
+   keeps it from strobing as the pointer crosses a grid of cards. */
+.card:not(:hover)::after { opacity: 0; transition: opacity .7s ease-in-out; }
+
+/* No pointer -> the vars never update, so the glow would sit frozen at whatever
+   the last mouse position left behind. */
+@media (hover: none) { .card::after { display: none; } }
+@media (prefers-reduced-motion: reduce) { .card::after { transition: none; } }
+
+/* ===================  THEMED SELECT POPUPS  ==============================
+   A native <select>'s option list is drawn by the OS, not the page, so no
+   amount of styling on the element itself reaches it — which is why clicking
+   a status chip dropped a white/blue system menu onto a dark dashboard.
+
+   `appearance: base-select` moves the popup into the page so ::picker(select)
+   and <option> become real, styleable DOM. Keeping the actual <select> (rather
+   than rebuilding a menu from divs) means keyboard navigation, type-ahead and
+   screen-reader semantics stay native and correct for free.
+
+   Everything is inside @supports: where the API is missing the browser simply
+   keeps its own popup, which is plain but perfectly usable. */
+@supports (appearance: base-select) {
+    .status-sel, .lk-cat-sel { appearance: base-select; }
+
+    /* the closed control keeps its existing pill/chip look */
+    .status-sel::picker-icon, .lk-cat-sel::picker-icon {
+        color: var(--faint);
+        transition: transform .18s var(--ease-expo);
+    }
+    .status-sel:open::picker-icon, .lk-cat-sel:open::picker-icon { transform: rotate(180deg); }
+
+    .status-sel::picker(select),
+    .lk-cat-sel::picker(select) {
+        appearance: base-select;
+        background: var(--surface-2);
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-lg);
+        padding: 5px;
+        margin-top: 6px;
+        min-width: anchor-size(width);
+        /* matches the glass surfaces the menu now sits over */
+        -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+        backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    }
+
+    .status-sel option, .lk-cat-sel option {
+        display: flex; align-items: center; gap: 8px;
+        padding: 7px 10px; border-radius: 7px;
+        font: 400 12.5px var(--font-ui);
+        color: var(--muted);
+        background: transparent;
+        cursor: pointer;
+        transition: background .12s, color .12s;
+    }
+    .status-sel option:hover, .lk-cat-sel option:hover,
+    .status-sel option:focus, .lk-cat-sel option:focus {
+        background: var(--surface-3); color: var(--text); outline: none;
+    }
+    .status-sel option:checked, .lk-cat-sel option:checked {
+        background: var(--accent-soft); color: var(--accent);
+    }
+    /* The default tick is a system glyph; replace it with the app's own so the
+       menu reads as one piece with the rest of the UI. */
+    .status-sel option::checkmark, .lk-cat-sel option::checkmark {
+        content: "\2713"; font-weight: 700; color: var(--accent); order: 1; margin-left: auto;
+    }
+    .status-sel option:not(:checked)::checkmark,
+    .lk-cat-sel option:not(:checked)::checkmark { color: transparent; }
+
+    /* Each status keeps its own colour in the list, so the menu carries the
+       same meaning as the closed chip instead of being three grey rows. */
+    .status-sel option[value="done"]        { color: var(--accent); }
+    .status-sel option[value="in_progress"] { color: var(--warn); }
+    .status-sel option[value="pending"]     { color: var(--muted); }
+
+    @media (prefers-reduced-motion: reduce) {
+        .status-sel::picker-icon, .lk-cat-sel::picker-icon { transition: none; }
+    }
+}
+
+
+/* -- Notes (LAN capture scratchpad) --------------------------------------- */
+.nt-list { display: flex; flex-direction: column; }
+.nt-row {
+    display: grid; grid-template-columns: minmax(0,1fr) auto auto auto;
+    align-items: center; gap: var(--space-3);
+    padding: 10px 2px; border-bottom: 1px solid var(--line);
+}
+.nt-row:last-child { border-bottom: none; }
+/* Dictated text arrives as a paragraph, so it wraps rather than ellipsing --
+   a note you cannot read is not worth keeping. */
+.nt-txt { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.nt-meta { font: 400 11px var(--font-mono); color: var(--faint); white-space: nowrap; }
+
+.nt-pair { margin-top: var(--space-3); padding-top: var(--space-3);
+           border-top: 1px solid var(--line);
+           display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.nt-pair-t { font-weight: 600; font-size: 12.5px; width: 100%; }
+.nt-url { font: 400 12px var(--font-mono); color: var(--accent);
+          background: var(--surface-2); border: 1px solid var(--line);
+          border-radius: 7px; padding: 6px 9px; overflow-wrap: anywhere; }
+.nt-pair-h { width: 100%; }
+.nt-pair-h code { font-family: var(--font-mono); color: var(--accent); }

@@ -2,7 +2,7 @@
 import time
 from datetime import datetime
 
-from flask import Flask, jsonify, request, render_template
+from flask import Flask, jsonify, make_response, request, render_template
 
 import autostart
 import database as db
@@ -53,7 +53,42 @@ def _guard_host():
     127.0.0.1 (the Host header would be the attacker's domain, not localhost)."""
     host = (request.host or "").split(":")[0].lower()
     if host not in _LOCAL_HOSTS:
-        return jsonify({"error": "forbidden host"}), 403
+        # A non-local Host means another device on the network. The dashboard
+        # is never served there — it has no login and carries months of
+        # activity, calendar data and destructive test endpoints. Only the
+        # capture surface answers, and only if every condition holds.
+        import lan
+        # Each condition is evaluated separately so the reason can be recorded:
+        # a single combined check makes a refusal impossible to diagnose from
+        # the phone, which only ever sees "forbidden host".
+        # Typing the bare address on a phone lands on "/", which is not a
+        # capture path. Sending an opaque 403 for that is hostile: bounce to
+        # the capture page instead and let the token check speak for itself.
+        if lan.enabled() and request.method == "GET" and request.path in ("/", ""):
+            from flask import redirect
+            k = request.args.get("k")
+            return redirect("/m?k=" + k if k else "/m", code=302)
+
+        why = None
+        if not lan.enabled():
+            why = "lan capture is off"
+        elif not lan.is_capture_path(request.path):
+            why = "not a capture path (only /m and /api/notes are exposed)"
+        elif not lan.is_private_addr(request.remote_addr):
+            why = f"source {request.remote_addr!r} is not a private LAN address"
+        elif not lan.check_token(request):
+            has = {"header": bool(request.headers.get("X-Note-Token")),
+                   "query": bool(request.args.get("k")),
+                   "cookie": bool(request.cookies.get(lan.COOKIE))}
+            why = f"token missing or wrong (supplied: {has})"
+        if why:
+            lan.log_denied(why, request)
+            return jsonify({"error": "forbidden host", "why": why}), 403
+        # Capture requests stop here on purpose: the phone's Origin is its own
+        # LAN address, so the localhost CSRF rule below would reject every one.
+        # The token is what protects this surface — a hostile page in the
+        # phone's browser cannot read it cross-origin.
+        return None
 
     # CSRF guard: the Host check above can't stop a page on evil.com from POSTing
     # straight to 127.0.0.1 (the Host header is still 127.0.0.1). So for any
@@ -762,6 +797,129 @@ def api_link_icon(link_id):
                     headers={"Cache-Control": "private, max-age=86400"})
 
 
+# ---------------------------------------------------------------------------
+# Notes (LAN capture scratchpad)
+# ---------------------------------------------------------------------------
+MAX_NOTE = 2000
+
+
+@app.route("/m")
+def capture_page():
+    """The phone-facing page. Deliberately self-contained: /static is not a
+    capture path, so it must not depend on the dashboard's CSS or JS.
+
+    Serving it also drops the token into a cookie. That is what makes the page
+    survive a reload or a bookmark: the guard runs before any JavaScript, so a
+    navigation has to carry the token by itself, and a cookie is the only store
+    the browser sends automatically.
+    """
+    import lan
+    resp = make_response(render_template("capture.html"))
+    resp.set_cookie(lan.COOKIE, lan.token(), max_age=60 * 60 * 24 * 365,
+                    samesite="Lax", path="/")
+    return resp
+
+
+@app.route("/ca")
+def download_ca():
+    """Hand the local CA to the phone so it can trust the HTTPS capture page.
+
+    Served over plain http on purpose: this is the bootstrap step, before the
+    phone trusts anything. Only the public certificate is exposed here — the
+    CA private key never leaves data/.
+    """
+    import lan, tlscert
+    if not tlscert.CA_CERT.exists():
+        return jsonify({"error": "no certificate generated"}), 404
+    resp = make_response(tlscert.CA_CERT.read_bytes())
+    # iOS only offers "install profile" for this content type.
+    resp.headers["Content-Type"] = "application/x-x509-ca-cert"
+    resp.headers["Content-Disposition"] = 'attachment; filename="ActivityTracker-CA.crt"'
+    return resp
+
+
+@app.route("/api/notes")
+def api_notes():
+    from config import NOTE_KEEP
+    return jsonify({"notes": db.get_notes(NOTE_KEEP), "keep": NOTE_KEEP})
+
+
+@app.route("/api/notes", methods=["POST"])
+def api_add_note():
+    from config import NOTE_KEEP
+    data = _body()
+    text = (data.get("text") or "").strip()[:MAX_NOTE]
+    if not text:
+        return jsonify({"error": "Nothing to save."}), 400
+    src = "phone" if request.host.split(":")[0].lower() not in _LOCAL_HOSTS else "desktop"
+    db.add_note(text, src, time.time(), NOTE_KEEP)
+    return jsonify({"notes": db.get_notes(NOTE_KEEP), "ok": True})
+
+
+@app.route("/api/notes/<int:note_id>/delete", methods=["POST"])
+def api_delete_note(note_id):
+    from config import NOTE_KEEP
+    db.delete_note(note_id)
+    return jsonify({"notes": db.get_notes(NOTE_KEEP)})
+
+
+@app.route("/api/notes/clear", methods=["POST"])
+def api_clear_notes():
+    db.clear_notes()
+    return jsonify({"notes": []})
+
+
+@app.route("/api/lan/pair")
+def api_lan_pair():
+    """Pairing details for the dashboard. Not under /api/notes on purpose, so
+    this stays localhost-only even for a device holding the token."""
+    import lan
+    import tlscert
+    return jsonify({"enabled": lan.enabled(), "url": lan.capture_url(),
+                    "secure_url": lan.capture_url(secure=True),
+                    "ca_url": lan.ca_url(), "ip": lan.lan_ip(),
+                    "tls": tlscert.SRV_CERT.exists(),
+                    "listening": _LISTEN_HOST == "0.0.0.0"})
+
+
+@app.route("/api/lan/toggle", methods=["POST"])
+def api_lan_toggle():
+    """Flip LAN capture. Not a capture path, so only the desktop can call it."""
+    import lan
+    want = bool(_body().get("enabled"))
+    lan.set_enabled(want)
+    return jsonify({"enabled": lan.enabled(), "url": lan.capture_url(),
+                    "listening": _LISTEN_HOST == "0.0.0.0",
+                    "restart_required": want != (_LISTEN_HOST == "0.0.0.0")})
+
+
+_LISTEN_HOST = None
+
+
 def run():
     from config import HOST, PORT
-    app.run(host=HOST, port=PORT, threaded=True, use_reloader=False)
+    import lan
+    global _LISTEN_HOST
+    # Listening on every interface is what lets a phone reach /m at all, so it
+    # is tied to the same opt-in switch and nothing else changes.
+    host = "0.0.0.0" if lan.enabled() else HOST
+    _LISTEN_HOST = host
+
+    # Two listeners when LAN capture is on: plain http keeps the desktop
+    # dashboard and the certificate download working, https carries the
+    # capture page so the phone can be granted a microphone. Same Flask app,
+    # same guard — only the transport differs.
+    if lan.enabled():
+        import threading
+        import tlscert
+        pair = tlscert.ensure(lan.lan_ip())
+        if pair:
+            def _tls():
+                try:
+                    app.run(host="0.0.0.0", port=lan.TLS_PORT, threaded=True,
+                            use_reloader=False, ssl_context=pair)
+                except Exception as e:
+                    print(f"[lan] https listener failed: {e}")
+            threading.Thread(target=_tls, daemon=True).start()
+
+    app.run(host=host, port=PORT, threaded=True, use_reloader=False)

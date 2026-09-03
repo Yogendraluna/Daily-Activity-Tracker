@@ -77,6 +77,7 @@
             <button class="navitem" data-tab="reports" aria-label="Reports"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg> <span>Reports</span></button>
             <button class="navitem" data-tab="meetings" aria-label="Meetings"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg> <span>Meetings</span></button>
             <button class="navitem" data-tab="links" aria-label="Links"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg> <span>Links</span></button>
+            <button class="navitem" data-tab="notes" aria-label="Notes"><svg class="ic" aria-hidden="true"><use href="#i-inbox"/></svg> <span>Notes</span></button>
             <button class="navitem" data-tab="plugins" aria-label="Plugins"><svg class="ic" aria-hidden="true"><use href="#i-plug"/></svg> <span>Plugins</span></button>
             <button class="navitem" data-tab="test" aria-label="Test"><svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg> <span>Test</span></button>
         </nav>
@@ -180,11 +181,6 @@
             <!-- ===================== REPORTS ===================== -->
             <section id="tab-reports" class="tabpane">
                 <div class="reports-layout">
-                    <aside class="report-days">
-                        <div class="rd-head"><h3>Daily Reports</h3></div>
-                        <div id="dayList" class="day-list"></div>
-                    </aside>
-
                     <div class="report-main">
                         <div class="report-head">
                             <div>
@@ -362,6 +358,29 @@
                     <div id="lkMsg" class="lk-msg" hidden></div>
                 </div>
                 <div id="linksView"></div>
+            </section>
+
+            <section id="tab-notes" class="tabpane">
+                <div class="plugins-head lk-head">
+                    <div>
+                        <h2>Notes</h2>
+                        <p class="muted small">A rolling scratchpad &mdash; the newest <span id="ntKeep">20</span> are kept. Dictate from your phone on the same Wi-Fi.</p>
+                    </div>
+                    <button class="btn" id="ntPair" type="button">
+                        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-link"/></svg><span>Phone setup</span>
+                    </button>
+                </div>
+                <div class="card">
+                    <form id="ntForm" class="lk-form" autocomplete="off" style="grid-template-columns:minmax(0,1fr) auto">
+                        <div class="lk-field">
+                            <svg class="ic lk-field-ic" aria-hidden="true"><use href="#i-inbox"/></svg>
+                            <input id="ntText" type="text" placeholder="Jot something down&hellip;" aria-label="Note">
+                        </div>
+                        <button class="btn primary" type="submit"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"/></svg><span>Add</span></button>
+                    </form>
+                    <div id="ntPairBox" class="nt-pair" hidden></div>
+                </div>
+                <div id="notesView"></div>
             </section>
 
             <section id="tab-plugins" class="tabpane">
