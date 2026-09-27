@@ -79,8 +79,40 @@
     /* Chrome has to OCCLUDE the content scrolling under it, so it keeps a dark
        body — the blur is what turns that content into a smear. */
     --glass-chrome: rgba(24, 24, 27, .62);
-    --glass-line:   rgba(255, 255, 255, .10);
-    --glass-spec:   rgba(255, 255, 255, .07);  /* top-edge light catch */
+    --glass-line:   rgba(255, 255, 255, .13);
+    --glass-spec:   rgba(255, 255, 255, .11);  /* top-edge light catch */
+
+    /* -- liquid glass -----------------------------------------------------
+       Frosted glass is flat: uniform blur, uniform fill. What makes a pane read
+       as *thick* is the edge behaving differently from the middle.
+
+       Worth knowing before tuning these: on this page the backdrop behind a
+       card is near-black and almost featureless, so the optical tricks have
+       nothing to work on. Measured directly - an SVG feDisplacementMap on the
+       backdrop was indistinguishable from no filter at all, even at an absurd
+       60px displacement, because displacing a flat field returns a flat field.
+       The same logic caps what blur and saturate can contribute here.
+
+       So the thickness is drawn, not simulated:
+         bevel   - bright inset at the top, dark inset at the bottom. One light
+                   source, above; the pair is what gives the pane depth.
+         sheen   - a broad diagonal wash across the fill, brightest top-left, so
+                   the surface looks polished rather than matte.
+         rim     - a slightly brighter top border than the sides, which is how a
+                   real bevelled edge catches light.
+       All of it is paint, so it costs nothing per frame and works regardless of
+       what is behind the card. */
+    --glass-bevel-top:  rgba(255, 255, 255, .30);
+    --glass-bevel-bot:  rgba(0, 0, 0, .46);
+    /* The sheen stops early on purpose. A pane is lifted with WHITE, so
+       extending it across the body drags the surface toward mid-grey - and
+       --muted (#9B9B9B) is mid-grey, so its contrast falls as the pane
+       brightens (measured: 6.26 -> 5.51 on black, 4.44 -> 3.87 over lit haze).
+       Confining the lift to the top corner keeps the glass read at the edge,
+       where there is no body text, and leaves the fill dark where there is. */
+    --glass-sheen:      rgba(255, 255, 255, .085);
+    --glass-sheen-fade: rgba(255, 255, 255, 0);
+    --glass-rim:        rgba(255, 255, 255, .22);  /* lit top edge */
 
     /* -- text: neutral, no green cast ------------------------------------- */
     --text:        #EDEDED;
@@ -128,6 +160,13 @@
     /* -- density 8/10: dashboard-tight ------------------------------------ */
     --space-1: 4px;  --space-2: 8px;  --space-3: 12px;
     --space-4: 16px; --space-5: 24px; --space-6: 32px;
+
+    /* Horizontal inset shared by every row inside a card - project list,
+       timeline, todos, links, notes and the donut legend. These had drifted to
+       0px, 2px and 4px independently, which is what knocked their first and
+       last columns out of line with each other and with the card title. One
+       token keeps them honest. */
+    --row-inset: 0px;
 
     --font-ui:   "Fira Sans", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     --font-mono: "Fira Code", "Cascadia Mono", ui-monospace, Consolas, monospace;
@@ -391,13 +430,23 @@ body {
 
 /* ===========================  CARDS  ==================================== */
 .card {
-    background: var(--glass-card); border: 1px solid var(--glass-line);
+    /* sheen sits above the flat glass fill, so the surface reads as polished */
+    background:
+        linear-gradient(145deg, var(--glass-sheen) 0%, var(--glass-sheen-fade) 28%),
+        var(--glass-card);
+    border: 1px solid var(--glass-line);
+    border-top-color: var(--glass-rim);
     border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5);
     margin-bottom: var(--space-4);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-    /* inset hairline = the light catching the top edge of the pane */
-    box-shadow: var(--shadow), inset 0 1px 0 var(--glass-spec);
+    /* Bevel: lit top edge, shadowed bottom edge. One light source, above. The
+       pair is what makes a flat pane read as having thickness. */
+    box-shadow:
+        var(--shadow),
+        inset 0 1px 0 var(--glass-spec),
+        inset 0 2px 5px -3px var(--glass-bevel-top),
+        inset 0 -14px 20px -18px var(--glass-bevel-bot);
 }
 .card h3 { font-size: 13px; font-weight: 600; margin-bottom: var(--space-3); letter-spacing: -.1px; }
 .card-head { display: flex; justify-content: space-between; align-items: center;
@@ -418,12 +467,20 @@ body {
 @media (max-width: 900px) { .stat-row { grid-template-columns: repeat(2, 1fr); } }
 .stat {
     position: relative; overflow: hidden;
-    background: var(--glass-card); border: 1px solid var(--glass-line); border-radius: var(--radius-lg);
+    background:
+        linear-gradient(145deg, var(--glass-sheen) 0%, var(--glass-sheen-fade) 34%),
+        var(--glass-card);
+    border: 1px solid var(--glass-line); border-top-color: var(--glass-rim);
+    border-radius: var(--radius-lg);
     padding: var(--space-4); display: flex; flex-direction: column; gap: 6px;
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
     /* no inset spec here: ::after already draws an accent hairline on this edge */
-    box-shadow: var(--shadow); transition: border-color .18s, transform .18s;
+    box-shadow:
+        var(--shadow),
+        inset 0 2px 5px -3px var(--glass-bevel-top),
+        inset 0 -12px 18px -16px var(--glass-bevel-bot);
+    transition: border-color .18s, transform .18s;
 }
 .stat:hover { border-color: rgba(255,255,255,.14); transform: translateY(-1px); }
 /* top hairline that picks up the accent */
@@ -467,11 +524,39 @@ body {
    label here already truncates with an ellipsis, so nothing becomes
    unreachable by clamping the x axis. */
 .donut-legend { display: flex; flex-direction: column; gap: 7px; min-width: 0; flex: 1;
-                max-height: 168px; overflow: hidden auto; }
+                max-height: 360px; overflow: hidden auto; }
+
+/* Scrollbars inside cards.
+   Two things were wrong. The bar sat flush against the content, so right-
+   aligned values collided with it; and because the gutter was only reserved
+   when a list actually overflowed, two lists side by side ended up with their
+   content boxes 10px different in width - the "not aligning" effect.
+   `stable` reserves the gutter whether or not it scrolls, so every list has
+   the same content width, and the padding keeps values off the thumb. */
+.donut-legend,
+.projlist,
+.timeline {
+    scrollbar-gutter: stable;
+    padding-right: 6px;
+}
 .dl-row { display: grid; grid-template-columns: 9px 1fr auto; align-items: center; gap: 9px; font-size: 12.5px; }
 .dl-dot { width: 9px; height: 9px; border-radius: 3px; }
 .dl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .dl-val { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The two cards in this row are stretched to equal height by the grid, and the
+   donut's content is the shorter of the two - so the legend was scrolling inside
+   a fixed 168px box while ~150px of its own card sat empty. Letting the chart
+   area take the leftover height removes both the dead space and the scrollbar.
+   Scoped with :has so the other ten cards keep their normal block layout;
+   without :has support it simply falls back to the old fixed-height behaviour. */
+.card:has(> #catChart) { display: flex; flex-direction: column; }
+.card > #catChart { flex: 1; min-height: 0; }
+.card > #catChart .donut-wrap { height: 100%; align-items: stretch; }
+.card > #catChart .donut { align-self: center; }
+/* Deliberately flex-start, not center: a centred flex child that overflows
+   cannot be scrolled back to its first row. */
+.card > #catChart .donut-legend { max-height: none; justify-content: flex-start; }
+
 @media (max-width: 620px) { .donut-wrap { flex-direction: column; align-items: stretch; } .donut { align-self: center; } }
 
 /* ===========================  DAY STRIP  ================================ */
@@ -492,7 +577,7 @@ body {
 .projlist { display: flex; flex-direction: column; max-height: 300px; overflow: hidden auto; }
 .proj {
     display: flex; justify-content: space-between; align-items: center; gap: var(--space-3);
-    padding: 10px 2px; border-bottom: 1px solid var(--line);
+    padding: 10px var(--row-inset); border-bottom: 1px solid var(--line);
 }
 .proj:last-child { border-bottom: none; }
 /* These were the one row type that could not shrink: a long project name
@@ -510,7 +595,7 @@ body {
 .timeline { display: flex; flex-direction: column; max-height: 420px; overflow: hidden auto; }
 .tl {
     display: grid; grid-template-columns: 104px 10px 150px 1fr 62px; gap: var(--space-3);
-    align-items: center; padding: 9px 4px; font-size: 12.5px;
+    align-items: center; padding: 9px var(--row-inset); font-size: 12.5px;
     border-bottom: 1px solid var(--line); border-radius: 6px;
 }
 .tl:last-child { border-bottom: none; }
@@ -526,7 +611,7 @@ body {
 
 /* ===========================  TODOS  ==================================== */
 .todos { display: flex; flex-direction: column; }
-.todo { display: flex; align-items: center; gap: 11px; padding: 10px 2px; }
+.todo { display: flex; align-items: center; gap: 11px; padding: 10px var(--row-inset); }
 .todo.done { opacity: .55; }
 .todo.done .todo-text { text-decoration: line-through; }
 .checkbox {
@@ -1212,7 +1297,7 @@ select option { background: var(--surface-2); color: var(--text); }
 .donut-mid .dm-val { transition: color .25s; }
 .donut.dim .donut-mid { transform: scale(1.04); }
 .donut.dim .dm-val { color: var(--hover-col, var(--accent)); }
-.dl-row { transition: transform .25s var(--ease-expo), opacity .2s; cursor: default; padding: 1px 0; }
+.dl-row { transition: transform .25s var(--ease-expo), opacity .2s; cursor: default; padding: 1px var(--row-inset); }
 .dl-row:hover { transform: translateX(3px); }
 .donut-legend.dim .dl-row:not(.hot) { opacity: .38; }
 .dl-dot { transition: transform .3s var(--ease-spring); }
@@ -1383,7 +1468,7 @@ select option { background: var(--surface-2); color: var(--text); }
 .lk-row {
     display: grid; grid-template-columns: 26px minmax(0,1fr) auto auto auto;
     align-items: center; gap: var(--space-3);
-    padding: 10px 2px; border-bottom: 1px solid var(--line);
+    padding: 10px var(--row-inset); border-bottom: 1px solid var(--line);
 }
 .lk-row:last-child { border-bottom: none; }
 
@@ -1647,7 +1732,7 @@ a.lk-name:hover { color: var(--accent); text-decoration: underline; }
 .nt-row {
     display: grid; grid-template-columns: minmax(0,1fr) auto auto auto;
     align-items: center; gap: var(--space-3);
-    padding: 10px 2px; border-bottom: 1px solid var(--line);
+    padding: 10px var(--row-inset); border-bottom: 1px solid var(--line);
 }
 .nt-row:last-child { border-bottom: none; }
 /* Dictated text arrives as a paragraph, so it wraps rather than ellipsing --
