@@ -58,3 +58,39 @@ def test_case_does_not_matter():
 def test_empty_path_is_not_interesting():
     assert not watcher.is_interesting("")
     assert not watcher.is_interesting(None)
+
+
+def test_the_trackers_own_database_is_ignored():
+    # config.DATA_DIR lives inside the D:\Script root, and the app writes these
+    # continuously — without this the watcher would feed on its own output.
+    base = r"D:\Script\Daily-Activity-Tracker\data\activity"
+    for ext in (".db", ".db-wal", ".db-shm", ".db-journal"):
+        assert not watcher.is_interesting(base + ext)
+
+
+def test_other_sqlite_files_are_ignored():
+    assert not watcher.is_interesting(r"D:\Script\thing\store.sqlite")
+    assert not watcher.is_interesting(r"D:\Script\thing\store.sqlite3")
+
+
+def test_tooling_caches_are_ignored():
+    for seg in (".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+                ".superpowers", "site-packages", ".expo"):
+        assert not watcher.is_interesting(
+            "D:\\Script\\Proj\\" + seg + "\\inner\\x.py")
+
+
+def test_a_unity_style_library_folder_is_still_interesting():
+    # Deliberately NOT filtered: "Library" and "Temp" are plausible authored
+    # folder names and a false drop costs more than the noise they catch.
+    assert watcher.is_interesting(r"D:\BlenderProjects\Beetle Car\Library\ref.png")
+
+
+def test_no_configured_root_is_itself_filtered():
+    """Guard: if a declared root contained an ignored segment, every file
+    beneath it would be silently dropped and the feature would do nothing."""
+    import os
+    import config
+    for root in config.PROJECT_ROOTS:
+        for seg in root.split(os.sep):
+            assert seg.lower() not in watcher.IGNORED_SEGMENTS, root
