@@ -106,7 +106,7 @@ def _foreground():
                 exe = p.name()
                 try:
                     exe_path = p.exe()
-                except (psutil.AccessDenied, OSError):
+                except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
                     exe_path = None          # protected process; name is enough
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 exe = ""

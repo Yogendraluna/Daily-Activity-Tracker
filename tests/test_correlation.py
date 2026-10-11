@@ -103,3 +103,56 @@ def test_a_broken_watcher_never_breaks_the_flush(monkeypatch):
                                                roots=[r"D:\BlenderProjects"])
     assert project == "GuessedFromTitle"
     assert source == "title"
+
+
+def test_a_failing_resolver_reaches_the_except_and_falls_back(monkeypatch):
+    # watcher.latest_between swallows its own errors, so the guard inside
+    # _resolve_project is only reached when something *after* it raises.
+    def boom(*a, **k):
+        raise RuntimeError("resolver boom")
+
+    now = time.time()
+    t = _tracker_with(monkeypatch, FakeWatcher(
+        ts=now - 10, path=r"D:\BlenderProjects\Beetle Car\Blender\car.blend"))
+    monkeypatch.setattr(tracker.projects, "resolve", boom)
+    _session(t, start=now - 60, project="GuessedFromTitle")
+    project, path, source = t._resolve_project(t._cur, now)
+    assert project == "GuessedFromTitle"
+    assert path is None
+    assert source == "title"
+
+
+def test_flush_uses_one_end_ts_and_writes_path_and_source(monkeypatch):
+    captured = {}
+    queried = {}
+    car = r"D:\BlenderProjects\Beetle Car\Blender\car.blend"
+
+    def fake_latest(start_ts, end_ts):
+        queried["window"] = (start_ts, end_ts)
+        return car
+
+    def capture(*args, **kwargs):
+        captured["args"], captured["kwargs"] = args, kwargs
+
+    t = _tracker_with(monkeypatch, None)
+    _session(t, start=time.time() - 60)
+    start = t._cur["start"]
+    monkeypatch.setattr(tracker.watcher, "latest_between", fake_latest)
+    real_resolve = tracker.projects.resolve
+    monkeypatch.setattr(tracker.projects, "resolve",
+                        lambda p, roots=None: real_resolve(p, [r"D:\BlenderProjects"]))
+    monkeypatch.setattr(tracker, "add_activity", capture)
+
+    t._flush()
+
+    a, kw = captured["args"], captured["kwargs"]
+    # add_activity(day, app, title, category, project, start_ts, end_ts, is_idle, ...)
+    assert a[4] == "Beetle Car"
+    assert a[5] == start
+    assert a[6] == queried["window"][1]          # same end_ts as the watcher query
+    assert queried["window"][0] == start
+    assert kw["path"] == car
+    assert kw["source"] == "path"
+    assert kw["url"] is None
+    assert t._cur is None
+    assert t._written == 1

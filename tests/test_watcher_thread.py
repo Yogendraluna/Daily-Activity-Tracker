@@ -27,7 +27,7 @@ def test_records_a_write_inside_a_root(root):
     w = watcher.Watcher([root])
     w.start()
     try:
-        t0 = time.time()
+        t0 = time.time() - 1.0     # file mtime can sit a few ms before the clock
         target = os.path.join(root, "DemoProject", "Blender", "car.blend")
         with open(target, "w") as f:
             f.write("x")
@@ -41,7 +41,7 @@ def test_ignores_a_generated_file(root):
     w = watcher.Watcher([root])
     w.start()
     try:
-        t0 = time.time()
+        t0 = time.time() - 1.0     # file mtime can sit a few ms before the clock
         os.makedirs(os.path.join(root, "DemoProject", "__pycache__"))
         with open(os.path.join(root, "DemoProject", "__pycache__", "x.pyc"), "w") as f:
             f.write("x")
@@ -199,7 +199,7 @@ def test_a_real_directory_creation_is_not_recorded_end_to_end(root):
     w = watcher.Watcher([root])
     w.start()
     try:
-        t0 = time.time()
+        t0 = time.time() - 1.0     # file mtime can sit a few ms before the clock
         os.makedirs(os.path.join(root, "DemoProject", "Saved"))
         time.sleep(1.0)
         assert w.latest_between(t0, time.time()) is None
@@ -338,7 +338,7 @@ def test_start_does_not_return_before_the_watch_is_live(root):
     w.start()
     try:
         assert all(t.ready.is_set() for t in w._threads)
-        t0 = time.time()
+        t0 = time.time() - 1.0     # file mtime can sit a few ms before the clock
         target = os.path.join(root, "DemoProject", "Blender", "instant.blend")
         with open(target, "w") as f:
             f.write("x")
@@ -365,3 +365,47 @@ def test_a_root_that_fails_to_open_does_not_block_start(root, monkeypatch):
         assert not w._threads[0].is_alive()
     finally:
         w.stop()
+
+
+# -- mtime stamping: the write time, not the delivery time ------------------
+def _set_mtime(path, ts):
+    os.utime(path, (ts, ts))
+
+
+def test_event_is_stamped_with_the_file_mtime_not_the_delivery_time(root, clock):
+    w = watcher.Watcher([root])
+    p = _touch(os.path.join(root, "DemoProject", "Blender", "car.blend"))
+    _set_mtime(p, clock.now - 5)                 # saved 5s ago
+    w._record(p)
+    assert w._last == (clock.now - 5, p)
+    # So it falls in a window that closed before "now", and not in a later one.
+    assert w.latest_between(clock.now - 30, clock.now - 4) == p
+    assert w.latest_between(clock.now - 3, clock.now) is None
+
+
+def test_an_ancient_mtime_is_clamped_to_the_slack_floor(root, clock):
+    w = watcher.Watcher([root])
+    p = _touch(os.path.join(root, "DemoProject", "restored.blend"))
+    _set_mtime(p, clock.now - 3600)
+    w._record(p)
+    assert w._last[0] == clock.now - watcher.MTIME_SLACK
+
+
+def test_a_future_mtime_is_clamped_to_now(root, clock):
+    w = watcher.Watcher([root])
+    p = _touch(os.path.join(root, "DemoProject", "skewed.blend"))
+    _set_mtime(p, clock.now + 7200)
+    w._record(p)
+    assert w._last[0] == clock.now
+
+
+def test_a_path_that_vanishes_before_the_stat_is_skipped(root, monkeypatch):
+    w = watcher.Watcher([root])
+    p = _touch(os.path.join(root, "DemoProject", "fleeting.blend"))
+
+    def gone(path, *a, **k):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(watcher.os, "stat", gone)
+    w._record(p)                                 # must not raise
+    assert w._last is None

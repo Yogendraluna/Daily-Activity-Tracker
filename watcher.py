@@ -5,6 +5,7 @@ The filter (is_interesting) is pure; the Watcher class below runs one daemon
 thread per declared root and remembers the most recent interesting write.
 """
 import os
+import stat
 
 # Whole path segments that mean "generated, not authored". Matched case-folded
 # against each segment, never as a substring: a project called "Saved Game" is
@@ -84,6 +85,13 @@ READY_TIMEOUT = 2.0
 
 # Upper bound on remembered paths in the debounce table.
 _RECENT_MAX = 512
+
+# A write is stamped with the file's own mtime, clamped to [now - MTIME_SLACK,
+# now]. The floor stops a copied/restored file with a preserved old mtime from
+# being stamped hours in the past (it would silently match no session window);
+# the ceiling stops a future mtime or clock skew from poisoning every later
+# window. Seconds.
+MTIME_SLACK = 60
 
 INSTANCE = None
 
@@ -239,9 +247,19 @@ class Watcher:
         # passes it, and isdir() is False once that directory has been removed
         # or renamed away. A positive isfile() check rejects directories,
         # deletions and rename-away events alike. Checked last: it costs a stat.
-        if not os.path.isfile(path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return                      # gone (or unreadable): nothing to record
+        if not stat.S_ISREG(st.st_mode):
             return
-        now = _time.time()
+        # Stamp the WRITE, not the moment we noticed it. Delivery plus the stat
+        # above can land after the saving app has lost focus (Ctrl+S, Alt+Tab),
+        # and the slot is never cleared, so a delivery-time stamp would be
+        # attributed to the NEXT app's session. Everything below uses this one
+        # clamped timestamp; do not mix in the raw clock.
+        wall = _time.time()
+        now = min(max(st.st_mtime, wall - MTIME_SLACK), wall)
         with self._lock:
             prev = self._recent.get(path)
             if prev is not None and now - prev < DEBOUNCE:
