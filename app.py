@@ -16,6 +16,7 @@ from scheduler import Scheduler
 from summarizer import generate_report
 from tracker import Tracker
 import autostart
+import watcher
 
 _log = get_logger("app")
 
@@ -177,6 +178,10 @@ def main():
     backup_database()
     init_db()
 
+    # Started before the tracker so the first session already has a watcher to
+    # ask. Safe when no root is usable: it simply records nothing.
+    watcher.start_watching()
+
     tracker = Tracker()
     tracker.start()
     server.TRACKER = tracker
@@ -209,6 +214,8 @@ def main():
                 time.sleep(3600)
         except KeyboardInterrupt:
             tracker.stop()
+            if watcher.INSTANCE:
+                watcher.INSTANCE.stop()
         return
 
     def on_open(icon, item):
@@ -230,6 +237,8 @@ def main():
 
     def on_quit(icon, item):
         tracker.stop()
+        if watcher.INSTANCE:
+            watcher.INSTANCE.stop()
         scheduler.stop()
         icon.stop()
 
