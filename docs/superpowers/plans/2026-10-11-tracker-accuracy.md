@@ -520,17 +520,26 @@ def test_known_game_exe_is_leisure():
 
 
 def test_unknown_exe_in_a_steam_library_is_leisure():
-    app, cat, _ = classifier.classify(
-        "b1-win64-shipping.exe", "Some Game",
-        exe_path=r"D:\SteamLibrary\steamapps\common\SomeGame\b1-win64-shipping.exe")
+    """The exe is in neither APP_MAP nor LEISURE_EXES, so only the install
+    location can classify it — which is the whole point of the detection."""
+    _, cat, _ = classifier.classify(
+        "neverheardofit.exe", "Some Game",
+        exe_path=r"D:\SteamLibrary\steamapps\common\SomeGame\neverheardofit.exe")
     assert cat == "Leisure"
 
 
 def test_unknown_exe_in_an_epic_games_folder_is_leisure():
     _, cat, _ = classifier.classify(
-        "gta5_enhanced.exe", "GTA V",
-        exe_path=r"D:\Games\GTAVEnhanced\GTA5_Enhanced.exe")
+        "alsounknown.exe", "Some Game",
+        exe_path=r"C:\Program Files\Epic Games\SomeGame\alsounknown.exe")
     assert cat == "Leisure"
+
+
+def test_an_unknown_exe_outside_any_game_library_is_not_leisure():
+    _, cat, _ = classifier.classify(
+        "neverheardofit.exe", "Some Tool",
+        exe_path=r"D:\Script\mytool\neverheardofit.exe")
+    assert cat == "Other"
 
 
 def test_a_real_tool_in_program_files_is_not_leisure():
@@ -599,17 +608,19 @@ LEISURE_EXES = {
 } | {e.strip().lower() for e in EXTRA_LEISURE_EXES if e and e.strip()}
 
 # Substrings of an executable's full path that mean "installed as a game".
-# Matched case-folded. Only consulted for an exe that is NOT in APP_MAP, so a
-# Steam-installed Blender stays Blender.
+# Each entry is bounded by separators so "\games\" cannot match a project
+# folder called "MyGames". Matched case-folded against a path whose slashes
+# have been normalised. Only consulted for an exe that is NOT in APP_MAP, so
+# a Steam-installed Blender stays Blender.
 GAME_LIBRARY_MARKERS = (
-    r"steamapps\common",
-    r"\epic games\\",
-    r"\games\\",
-    r"gog galaxy\games",
-    r"\ea games\\",
-    r"\origin games\\",
-    r"\riot games\\",
-    r"\ubisoft\\",
+    os.sep + "steamapps" + os.sep + "common" + os.sep,
+    os.sep + "epic games" + os.sep,
+    os.sep + "games" + os.sep,
+    os.sep + "gog galaxy" + os.sep + "games" + os.sep,
+    os.sep + "ea games" + os.sep,
+    os.sep + "origin games" + os.sep,
+    os.sep + "riot games" + os.sep,
+    os.sep + "ubisoft" + os.sep,
 )
 
 
@@ -619,8 +630,8 @@ def _is_leisure(exe_l, exe_path):
         return True
     if not exe_path:
         return False
-    p = str(exe_path).lower().replace("/", "\\")
-    return any(m.replace("\\\\", "\\") in p for m in GAME_LIBRARY_MARKERS)
+    p = str(exe_path).lower().replace("/", os.sep)
+    return any(m in p for m in GAME_LIBRARY_MARKERS)
 ```
 
 - [ ] **Step 5: Use it in classify()**
@@ -683,7 +694,7 @@ NON_WORK_CATEGORIES = {"Music", "System", "Leisure"}
 - [ ] **Step 7: Run the tests to verify they pass**
 
 Run: `python -m pytest tests/test_leisure.py -v`
-Expected: PASS, 8 tests.
+Expected: PASS, 9 tests.
 
 - [ ] **Step 8: Run the whole suite to check nothing regressed**
 
@@ -786,9 +797,11 @@ def test_latest_between_respects_the_window(root):
 def test_stop_is_idempotent_and_joins(root):
     w = watcher.Watcher([root])
     w.start()
+    threads = list(w._threads)          # stop() empties the list; hold a ref
+    assert threads and all(t.is_alive() for t in threads)
     w.stop()
-    w.stop()
-    assert not any(t.is_alive() for t in w._threads)
+    w.stop()                            # a second call must not raise
+    assert not any(t.is_alive() for t in threads)
 
 
 # -- Review Focus 3: an unusable root must be skipped, never fatal ----------
