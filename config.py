@@ -44,6 +44,8 @@ NEVER_WATCH = [
 
 # Extra executables to treat as leisure, beyond the built-in list and the
 # game-library detection. Lowercase exe names, e.g. "someindiegame.exe".
+# Consulted only for executables that are NOT already in classifier.APP_MAP.
+# Changes take effect on the next app start.
 EXTRA_LEISURE_EXES = []
 
 # ---------------------------------------------------------------------------

@@ -62,3 +62,23 @@ def test_missing_exe_path_does_not_crash():
 def test_leisure_is_excluded_from_work():
     import summarizer
     assert "Leisure" in summarizer.NON_WORK_CATEGORIES
+
+
+def test_a_folder_merely_named_games_is_not_a_game_library():
+    """A project folder called Games under a declared root is authored work.
+    Classifying it as Leisure would silently erase it from the report, which
+    is why the bare "\\games\\" marker was removed."""
+    _, cat, _ = classifier.classify(
+        "mytool.exe", "My Tool",
+        exe_path=r"D:\Script\Games\mytool.exe")
+    assert cat == "Other"
+
+
+def test_the_specific_store_markers_still_match():
+    for path in (r"D:\SteamLibrary\steamapps\common\G\g.exe",
+                 r"C:\Program Files\Epic Games\G\g.exe",
+                 r"C:\Riot Games\G\g.exe",
+                 r"C:\Program Files\EA Games\G\g.exe",
+                 r"C:\Ubisoft\G\g.exe"):
+        _, cat, _ = classifier.classify("unmapped.exe", "G", exe_path=path)
+        assert cat == "Leisure", path

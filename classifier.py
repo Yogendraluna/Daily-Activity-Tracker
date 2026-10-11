@@ -72,14 +72,15 @@ LEISURE_EXES = {
 } | {e.strip().lower() for e in EXTRA_LEISURE_EXES if e and e.strip()}
 
 # Substrings of an executable's full path that mean "installed as a game".
-# Each entry is bounded by separators so "\games\" cannot match a project
-# folder called "MyGames". Matched case-folded against a path whose slashes
-# have been normalised. Only consulted for an exe that is NOT in APP_MAP, so
-# a Steam-installed Blender stays Blender.
+# Each marker names a specific store or launcher directory. A bare "\games\"
+# was deliberately left out: a project folder called "Games" is plausible
+# authored work, and misclassifying it as Leisure would erase it from the
+# report. Matched case-folded against a path whose slashes have been
+# normalised. Only consulted for an exe that is NOT in APP_MAP, so a
+# Steam-installed Blender stays Blender.
 GAME_LIBRARY_MARKERS = (
     os.sep + "steamapps" + os.sep + "common" + os.sep,
     os.sep + "epic games" + os.sep,
-    os.sep + "games" + os.sep,
     os.sep + "gog galaxy" + os.sep + "games" + os.sep,
     os.sep + "ea games" + os.sep,
     os.sep + "origin games" + os.sep,
