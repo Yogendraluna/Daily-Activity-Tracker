@@ -47,6 +47,13 @@ def test_ignores_a_generated_file(root):
             f.write("x")
         time.sleep(1.0)                      # give the event time to arrive
         assert w.latest_between(t0, time.time()) is None
+        # Positive control: prove the thread is alive and still recording, so
+        # the assertion above cannot pass merely because the watcher died.
+        ok = os.path.join(root, "DemoProject", "real.txt")
+        with open(ok, "w") as f:
+            f.write("x")
+        assert _settle(w, lambda: w.latest_between(t0, time.time()) is not None)
+        assert w.latest_between(t0, time.time()) == ok
     finally:
         w.stop()
 
@@ -99,6 +106,9 @@ def test_an_overflowed_empty_batch_does_not_kill_the_thread(root, monkeypatch):
         time.sleep(0.05)                    # idle, so the thread stays alive
         return []
 
+    # _record only accepts paths that exist as files, so the faked event needs one.
+    with open(os.path.join(root, "DemoProject", "Blender", "late.blend"), "w") as f:
+        f.write("x")
     monkeypatch.setattr(watcher.win32file, "ReadDirectoryChangesW", fake_read)
     w = watcher.Watcher([root])
     w.start()
@@ -193,6 +203,12 @@ def test_a_real_directory_creation_is_not_recorded_end_to_end(root):
         os.makedirs(os.path.join(root, "DemoProject", "Saved"))
         time.sleep(1.0)
         assert w.latest_between(t0, time.time()) is None
+        # Positive control (see test_ignores_a_generated_file).
+        ok = os.path.join(root, "DemoProject", "real.txt")
+        with open(ok, "w") as f:
+            f.write("x")
+        assert _settle(w, lambda: w.latest_between(t0, time.time()) is not None)
+        assert w.latest_between(t0, time.time()) == ok
     finally:
         w.stop()
 
@@ -205,3 +221,109 @@ def test_module_level_latest_between_never_raises(monkeypatch):
     assert watcher.latest_between(0, 1) is None
     monkeypatch.setattr(watcher, "INSTANCE", None)
     assert watcher.latest_between(0, 1) is None
+
+
+# -- Review fixes -----------------------------------------------------------
+class _Clock:
+    """Deterministic stand-in for the time module as watcher sees it."""
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def time(self):
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    c = _Clock()
+    monkeypatch.setattr(watcher, "_time", c)
+    return c
+
+
+def test_a_steadily_saved_file_keeps_being_recorded(root, clock):
+    """Regression: the debounce window must not slide. Autosave at a ~1s
+    cadence used to be recorded once and then suppressed forever."""
+    w = watcher.Watcher([root])
+    p = _touch(os.path.join(root, "DemoProject", "Blender", "auto.blend"))
+    w._record(p)
+    first = clock.now
+    for _ in range(8):                      # saved every second, 8 seconds
+        clock.now += 1.0
+        w._record(p)
+    # A session that began 0.5s ago must still see the file as current.
+    assert w.latest_between(clock.now - 0.5, clock.now) == p
+    assert w._last[0] > first
+
+
+def test_writes_inside_the_debounce_window_are_one_edit(root, clock):
+    w = watcher.Watcher([root])
+    p = _touch(os.path.join(root, "DemoProject", "a.txt"))
+    w._record(p)
+    stamp = w._last[0]
+    clock.now += watcher.DEBOUNCE - 0.5
+    w._record(p)
+    assert w._last[0] == stamp              # suppressed
+    clock.now += 1.0
+    w._record(p)                            # window measured from the recorded write
+    assert w._last[0] == clock.now
+
+
+def test_the_debounce_table_is_really_bounded(root, clock):
+    w = watcher.Watcher([root])
+    proj = os.path.join(root, "DemoProject")
+    for i in range(1500):                   # distinct, all fresh (no 60s prune)
+        p = os.path.join(proj, f"f{i}.txt")
+        with open(p, "w") as f:
+            f.write("x")
+        clock.now += 0.001
+        w._record(p)
+    assert len(w._recent) <= watcher._RECENT_MAX
+    # The newest entries are the ones kept.
+    assert os.path.join(proj, "f1499.txt") in w._recent
+    assert os.path.join(proj, "f0.txt") not in w._recent
+
+
+def test_a_deleted_file_is_not_recorded(root):
+    w = watcher.Watcher([root])
+    gone = os.path.join(root, "DemoProject", "gone.blend")   # never exists
+    w._record(gone)
+    assert w.latest_between(0, time.time() + 1) is None
+
+
+def test_a_removed_directory_event_is_not_recorded(root):
+    """isdir() is False once the directory is gone; isfile() still rejects it."""
+    w = watcher.Watcher([root])
+    w._record(os.path.join(root, "DemoProject", "Saved"))    # does not exist
+    assert w.latest_between(0, time.time() + 1) is None
+
+
+def test_start_watching_returns_none_and_cleans_up_on_failure(root, monkeypatch):
+    monkeypatch.setattr(watcher, "INSTANCE", None)
+    stopped = []
+    real_stop = watcher.Watcher.stop
+
+    def start_boom(self):
+        t = watcher._RootThread(self.roots[0], self._record)
+        t.start()
+        self._threads.append(t)             # one thread already running...
+        raise RuntimeError("can't start new thread")   # ...then the failure
+
+    def spy_stop(self):
+        stopped.append(list(self._threads))
+        real_stop(self)
+
+    monkeypatch.setattr(watcher.Watcher, "start", start_boom)
+    monkeypatch.setattr(watcher.Watcher, "stop", spy_stop)
+    assert watcher.start_watching([root]) is None
+    assert watcher.INSTANCE is None
+    assert stopped and stopped[0]
+    assert not any(t.is_alive() for t in stopped[0])
+
+
+def test_start_watching_sets_instance_on_success(root, monkeypatch):
+    monkeypatch.setattr(watcher, "INSTANCE", None)
+    w = watcher.start_watching([root])
+    try:
+        assert w is watcher.INSTANCE and w.roots == [root]
+    finally:
+        w.stop()

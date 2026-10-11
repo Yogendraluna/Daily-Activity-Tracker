@@ -79,6 +79,9 @@ _NOTIFY = (win32con.FILE_NOTIFY_CHANGE_FILE_NAME
 # Writes to the same path closer together than this are one edit, not several.
 DEBOUNCE = 2.0
 
+# Upper bound on remembered paths in the debounce table.
+_RECENT_MAX = 512
+
 INSTANCE = None
 
 # win32file has no CancelIoEx, and CloseHandle() on a directory handle blocks
@@ -118,7 +121,7 @@ class _RootThread(threading.Thread):
         self.root = root
         self._on_write = on_write
         self._dir_handle = None
-        self._dir_lock = threading.Lock()   # guards _handle
+        self._dir_lock = threading.Lock()   # guards _dir_handle
         self._stop_requested = threading.Event()
 
     def run(self):
@@ -135,8 +138,8 @@ class _RootThread(threading.Thread):
             _log.warning("cannot watch %s: %s", self.root, e)
             return
 
-        _log.info("watching %s", self.root)
         try:
+            _log.info("watching %s", self.root)
             while not self._stop_requested.is_set():
                 try:
                     results = win32file.ReadDirectoryChangesW(
@@ -222,21 +225,35 @@ class Watcher:
             return
         if not is_interesting(path):
             return
-        # is_interesting only inspects parent segments, so a change event on a
-        # directory itself (e.g. ...\MyGame\Saved) would pass. Checked last
-        # because it costs a stat.
-        if os.path.isdir(path):
+        # Require a path that currently exists as a file. A negative
+        # os.path.isdir() check is not enough: is_interesting only inspects
+        # parent segments, so an event on a directory itself (...\MyGame\Saved)
+        # passes it, and isdir() is False once that directory has been removed
+        # or renamed away. A positive isfile() check rejects directories,
+        # deletions and rename-away events alike. Checked last: it costs a stat.
+        if not os.path.isfile(path):
             return
         now = _time.time()
         with self._lock:
             prev = self._recent.get(path)
             if prev is not None and now - prev < DEBOUNCE:
-                self._recent[path] = now
+                # Deliberately do NOT refresh _recent[path] here. The window is
+                # a fixed bucket from the last *recorded* write; refreshing it
+                # would let a steady autosave cadence (Blender, Unreal: every
+                # second or so) suppress itself forever, so the file would be
+                # recorded once and never again.
                 return
             self._recent[path] = now
-            if len(self._recent) > 512:          # bound the debounce table
+            if len(self._recent) > _RECENT_MAX:
+                # Bound the debounce table: drop entries older than a minute,
+                # then, if a burst of distinct paths still leaves it too big,
+                # keep only the most recent _RECENT_MAX.
                 cutoff = now - 60
-                self._recent = {k: v for k, v in self._recent.items() if v > cutoff}
+                kept = [(k, v) for k, v in self._recent.items() if v > cutoff]
+                if len(kept) > _RECENT_MAX:
+                    kept.sort(key=lambda kv: kv[1], reverse=True)
+                    kept = kept[:_RECENT_MAX]
+                self._recent = dict(kept)
             self._last = (now, path)
 
     def start(self):
@@ -252,7 +269,14 @@ class Watcher:
             t.stop()
 
     def latest_between(self, start_ts, end_ts):
-        """The newest interesting path written in [start_ts, end_ts], else None."""
+        """The newest interesting path written in [start_ts, end_ts], else None.
+
+        Single-slot contract: only the most recent write is kept, and reading
+        it is non-destructive (it is never cleared). The caller must therefore
+        pass a session's own start and end timestamps; two overlapping windows
+        will both be given the same write. That is correct because sessions
+        are sequential and do not overlap.
+        """
         with self._lock:
             if not self._last:
                 return None
@@ -261,10 +285,28 @@ class Watcher:
 
 
 def start_watching(roots=None):
-    """Start the shared watcher. Safe to call when no root is usable."""
+    """Start the shared watcher and return it, or None if it could not start.
+
+    Safe to call when no root is usable (an idle Watcher is returned). Never
+    raises: a watcher failure must not break tracking. On failure any
+    partially-started threads are stopped and INSTANCE is left as None.
+    """
     global INSTANCE
-    INSTANCE = Watcher(roots).start()
-    return INSTANCE
+    w = None
+    try:
+        w = Watcher(roots)
+        w.start()
+    except Exception:
+        _log.exception("could not start the file watcher")
+        if w is not None:
+            try:
+                w.stop()
+            except Exception:
+                _log.exception("could not stop a partially-started watcher")
+        INSTANCE = None
+        return None
+    INSTANCE = w
+    return w
 
 
 def latest_between(start_ts, end_ts):
