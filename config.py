@@ -42,6 +42,10 @@ NEVER_WATCH = [
     r"D:\Ideogram",
 ]
 
+# Extra executables to treat as leisure, beyond the built-in list and the
+# game-library detection. Lowercase exe names, e.g. "someindiegame.exe".
+EXTRA_LEISURE_EXES = []
+
 # ---------------------------------------------------------------------------
 # Work hours / behaviour
 #

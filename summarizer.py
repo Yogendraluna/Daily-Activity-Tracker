@@ -98,7 +98,10 @@ MEETING_APPS = {"Zoom", "Microsoft Teams", "Discord", "Slack", "WhatsApp",
                 "Google Meet", "Skype"}
 
 # Categories that are never "work done" (background / entertainment / OS noise).
-NON_WORK_CATEGORIES = {"Music", "System"}
+# Leisure still appears in the Today breakdown — the hours are real and hiding
+# them would be dishonest — but it is kept out of the AI context, the work-done
+# list and anything exported downstream.
+NON_WORK_CATEGORIES = {"Music", "System", "Leisure"}
 
 
 def _is_work(agg, app, proj):

@@ -50,9 +50,52 @@ APP_MAP = {
     "winword.exe": ("Word", "Documents"),
     "excel.exe": ("Excel", "Documents"),
     "powerpnt.exe": ("PowerPoint", "Documents"),
+    "cs2.exe": ("Counter-Strike 2", "Leisure"),
+    "rustclient.exe": ("Rust", "Leisure"),
+    "gta5_enhanced.exe": ("GTA V", "Leisure"),
+    "steam.exe": ("Steam", "Leisure"),
+    "steamwebhelper.exe": ("Steam", "Leisure"),
+    "epicgameslauncher.exe": ("Epic Games Launcher", "Leisure"),
 }
 
 BROWSER_EXES = {"chrome.exe", "brave.exe", "msedge.exe", "firefox.exe", "opera.exe"}
+
+from config import EXTRA_LEISURE_EXES
+
+# Known games seen on this machine, plus the obvious launchers' own clients.
+# A user-editable list in config.py extends it.
+LEISURE_EXES = {
+    "cs2.exe", "csgo.exe", "rustclient.exe", "gta5_enhanced.exe", "gta5.exe",
+    "b1-win64-shipping.exe", "batmanak.exe", "steam.exe", "steamwebhelper.exe",
+    "epicgameslauncher.exe", "galaxyclient.exe", "eadesktop.exe",
+    "battle.net.exe", "riotclientservices.exe",
+} | {e.strip().lower() for e in EXTRA_LEISURE_EXES if e and e.strip()}
+
+# Substrings of an executable's full path that mean "installed as a game".
+# Each entry is bounded by separators so "\games\" cannot match a project
+# folder called "MyGames". Matched case-folded against a path whose slashes
+# have been normalised. Only consulted for an exe that is NOT in APP_MAP, so
+# a Steam-installed Blender stays Blender.
+GAME_LIBRARY_MARKERS = (
+    os.sep + "steamapps" + os.sep + "common" + os.sep,
+    os.sep + "epic games" + os.sep,
+    os.sep + "games" + os.sep,
+    os.sep + "gog galaxy" + os.sep + "games" + os.sep,
+    os.sep + "ea games" + os.sep,
+    os.sep + "origin games" + os.sep,
+    os.sep + "riot games" + os.sep,
+    os.sep + "ubisoft" + os.sep,
+)
+
+
+def _is_leisure(exe_l, exe_path):
+    """True when this executable is a game rather than a tool."""
+    if exe_l in LEISURE_EXES:
+        return True
+    if not exe_path:
+        return False
+    p = str(exe_path).lower().replace("/", os.sep)
+    return any(m in p for m in GAME_LIBRARY_MARKERS)
 
 # Suffixes browsers append to their window title -> stripped to get the tab.
 BROWSER_SUFFIXES = [
@@ -133,16 +176,20 @@ def infer_project(exe, title, app_name):
     return None
 
 
-def classify(exe, title, url=None):
-    """Return (app_name, category, project). When a browser URL is available it
-    yields a far more precise project/site than the tab-title heuristic."""
+def classify(exe, title, url=None, exe_path=None):
+    """Return (app_name, category, project).
+
+    `exe_path` is the executable's full path when known. It is only consulted
+    for an exe that is NOT in APP_MAP, so a game-library install of a real tool
+    is still classified as that tool.
+    """
     exe_l = (exe or "").lower()
     app_name, category = APP_MAP.get(exe_l, (None, None))
     if app_name is None:
         # Unknown app: derive a name from the exe.
         base = os.path.splitext(exe_l)[0] if exe_l else "Unknown"
         app_name = base.replace("_", " ").title() if base else "Unknown"
-        category = "Other"
+        category = "Leisure" if _is_leisure(exe_l, exe_path) else "Other"
     if exe_l in BROWSER_EXES and url:
         import browser_url
         site = browser_url.site_name(url)
