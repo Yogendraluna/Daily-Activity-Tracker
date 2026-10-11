@@ -52,6 +52,13 @@ def resolve(path, roots=None):
     """
     if not path:
         return None
+    # A relative path would be anchored to the tracker's own working directory
+    # by abspath() below and silently attributed to whatever project that
+    # happens to be. Only drive-qualified absolute paths ("D:\...") are accepted;
+    # relative ("x.py"), drive-relative ("D:x.py") and rooted-without-drive
+    # ("\x") forms are all rejected.
+    if not (os.path.splitdrive(path)[0] and os.path.isabs(path)):
+        return None
     roots = PROJECT_ROOTS if roots is None else roots
     target = _norm(path)
     original = os.path.normpath(os.path.abspath(path))
