@@ -59,6 +59,8 @@ def init_db():
                 category  TEXT,
                 project   TEXT,
                 url       TEXT,
+                path      TEXT,
+                source    TEXT,
                 start_ts  REAL    NOT NULL,
                 end_ts    REAL    NOT NULL,
                 duration  INTEGER NOT NULL,
@@ -166,6 +168,13 @@ def init_db():
         acols = {r["name"] for r in conn.execute("PRAGMA table_info(activity)")}
         if "url" not in acols:
             conn.execute("ALTER TABLE activity ADD COLUMN url TEXT")
+        if "path" not in acols:
+            # Full path of the file being worked on, when the watcher saw one.
+            conn.execute("ALTER TABLE activity ADD COLUMN path TEXT")
+        if "source" not in acols:
+            # How `project` was derived: 'path' (a real file write) or 'title'
+            # (the window-title heuristic). NULL means pre-watcher.
+            conn.execute("ALTER TABLE activity ADD COLUMN source TEXT")
         lcols = {r["name"] for r in conn.execute("PRAGMA table_info(links)")}
         if "icon_dark" not in lcols:
             # Whether the icon is a dark glyph, so the UI can plate it.
@@ -198,16 +207,18 @@ def meta_set(key, value):
 # activity
 # ---------------------------------------------------------------------------
 def add_activity(day, app, title, category, project, start_ts, end_ts, is_idle,
-                 url=None):
+                 url=None, path=None, source=None):
     duration = max(0, int(round(end_ts - start_ts)))
     if duration <= 0:
         return
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO activity
-               (day, app, title, category, project, url, start_ts, end_ts, duration, is_idle)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (day, app, title, category, project, url, start_ts, end_ts, duration, int(is_idle)),
+               (day, app, title, category, project, url, path, source,
+                start_ts, end_ts, duration, is_idle)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (day, app, title, category, project, url, path, source,
+             start_ts, end_ts, duration, int(is_idle)),
         )
 
 

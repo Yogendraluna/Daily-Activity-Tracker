@@ -28,6 +28,8 @@ from config import (HEARTBEAT_INTERVAL, IDLE_BREAK_CAP, IDLE_THRESHOLD,
 from classifier import classify, BROWSER_EXES
 from database import add_activity
 import browser_url
+import projects
+import watcher
 
 _log = get_logger()
 
@@ -90,22 +92,27 @@ def _is_locked():
 
 
 def _foreground():
-    """Return (exe_name, window_title, hwnd) of the focused window."""
+    """Return (exe_name, window_title, hwnd, exe_path) of the focused window."""
     try:
         hwnd = win32gui.GetForegroundWindow()
         if not hwnd:
-            return None, None, None
+            return None, None, None, None
         title = win32gui.GetWindowText(hwnd) or ""
         _, pid = win32process.GetWindowThreadProcessId(hwnd)
-        exe = ""
+        exe, exe_path = "", None
         if pid:
             try:
-                exe = psutil.Process(pid).name()
+                p = psutil.Process(pid)
+                exe = p.name()
+                try:
+                    exe_path = p.exe()
+                except (psutil.AccessDenied, OSError):
+                    exe_path = None          # protected process; name is enough
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 exe = ""
-        return exe, title, hwnd
+        return exe, title, hwnd, exe_path
     except Exception:
-        return None, None, None
+        return None, None, None, None
 
 
 # --- event-driven foreground hook ------------------------------------------
@@ -264,14 +271,41 @@ class Tracker(threading.Thread):
             "url": url,
         }
 
+    def _resolve_project(self, c, end_ts, roots=None):
+        """(project, path, source) for a session about to be written.
+
+        Resolved at FLUSH rather than at open: the file write usually happens
+        after the app takes focus — you focus Blender, then save three minutes
+        later. A write is only attributed when it lands inside this session's
+        own lifetime, so a write made while another app was focused belongs to
+        that session, not this one.
+
+        Any failure here falls back to the title heuristic. An inaccurate
+        project is a bad report; a raised exception is a lost one.
+        """
+        if c["is_idle"]:
+            return None, None, None
+        try:
+            hit = watcher.latest_between(c["start"], end_ts)
+            if hit:
+                ref = projects.resolve(hit, roots)
+                if ref:
+                    return ref.project, hit, "path"
+        except Exception:
+            _log.exception("project resolution failed; using the title guess")
+        return c["project"], None, "title"
+
     def _flush(self):
         c = self._cur
         self._cur = None
         if not c:
             return
+        end_ts = _time.time()
+        project, path, source = self._resolve_project(c, end_ts)
         add_activity(
-            c["day"], c["app"], c["title"], c["category"], c["project"],
-            c["start"], _time.time(), c["is_idle"], url=c.get("url"),
+            c["day"], c["app"], c["title"], c["category"], project,
+            c["start"], end_ts, c["is_idle"], url=c.get("url"),
+            path=path, source=source,
         )
         self._written += 1
 
@@ -362,10 +396,10 @@ class Tracker(threading.Thread):
         # Active again.
         self._dormant = False
 
-        exe, title, hwnd = _foreground()
+        exe, title, hwnd, exe_path = _foreground()
         if not exe:
             return
-        app, category, project = classify(exe, title)
+        app, category, project = classify(exe, title, exe_path=exe_path)
 
         key_now = (app, title, False)
         key_cur = (
@@ -380,5 +414,6 @@ class Tracker(threading.Thread):
             if exe.lower() in BROWSER_EXES:          # exact site via UI Automation
                 url = browser_url.get_url_safe(hwnd)
                 if url:
-                    app, category, project = classify(exe, title, url)
+                    app, category, project = classify(exe, title, url,
+                                                      exe_path=exe_path)
             self._open(app, title, category, project, False, url)
