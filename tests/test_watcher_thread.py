@@ -27,7 +27,7 @@ def test_records_a_write_inside_a_root(root):
     w = watcher.Watcher([root])
     w.start()
     try:
-        t0 = time.time() - 1.0     # file mtime can sit a few ms before the clock
+        t0 = time.time() - 0.1     # mtime can lag the clock (coarse ~16ms NTFS timer tick)
         target = os.path.join(root, "DemoProject", "Blender", "car.blend")
         with open(target, "w") as f:
             f.write("x")
@@ -41,7 +41,7 @@ def test_ignores_a_generated_file(root):
     w = watcher.Watcher([root])
     w.start()
     try:
-        t0 = time.time() - 1.0     # file mtime can sit a few ms before the clock
+        t0 = time.time() - 0.1     # mtime can lag the clock (coarse ~16ms NTFS timer tick)
         os.makedirs(os.path.join(root, "DemoProject", "__pycache__"))
         with open(os.path.join(root, "DemoProject", "__pycache__", "x.pyc"), "w") as f:
             f.write("x")
@@ -199,7 +199,7 @@ def test_a_real_directory_creation_is_not_recorded_end_to_end(root):
     w = watcher.Watcher([root])
     w.start()
     try:
-        t0 = time.time() - 1.0     # file mtime can sit a few ms before the clock
+        t0 = time.time() - 0.1     # mtime can lag the clock (coarse ~16ms NTFS timer tick)
         os.makedirs(os.path.join(root, "DemoProject", "Saved"))
         time.sleep(1.0)
         assert w.latest_between(t0, time.time()) is None
@@ -338,7 +338,7 @@ def test_start_does_not_return_before_the_watch_is_live(root):
     w.start()
     try:
         assert all(t.ready.is_set() for t in w._threads)
-        t0 = time.time() - 1.0     # file mtime can sit a few ms before the clock
+        t0 = time.time() - 0.1     # mtime can lag the clock (coarse ~16ms NTFS timer tick)
         target = os.path.join(root, "DemoProject", "Blender", "instant.blend")
         with open(target, "w") as f:
             f.write("x")
@@ -409,3 +409,29 @@ def test_a_path_that_vanishes_before_the_stat_is_skipped(root, monkeypatch):
     monkeypatch.setattr(watcher.os, "stat", gone)
     w._record(p)                                 # must not raise
     assert w._last is None
+
+
+def test_a_stale_mtime_never_displaces_a_fresh_save(root, clock):
+    """mtime is not monotonic across events: a copied/restored file carries an
+    old mtime and must not overwrite the slot holding a fresh save."""
+    w = watcher.Watcher([root])
+    fresh = _touch(os.path.join(root, "DemoProject", "a.blend"))
+    _set_mtime(fresh, clock.now - 0.004)
+    w._record(fresh)
+    copied = _touch(os.path.join(root, "DemoProject", "copied.blend"))
+    _set_mtime(copied, clock.now - 86400)         # clamped to now - 60
+    w._record(copied)
+    assert w._last[1] == fresh
+    assert w.latest_between(clock.now - 30, clock.now) == fresh
+    assert copied in w._recent                    # debounce still saw it
+
+
+def test_a_newer_event_still_replaces_the_slot(root, clock):
+    w = watcher.Watcher([root])
+    a = _touch(os.path.join(root, "DemoProject", "a.blend"))
+    b = _touch(os.path.join(root, "DemoProject", "b.blend"))
+    _set_mtime(a, clock.now - 10)
+    w._record(a)
+    _set_mtime(b, clock.now - 2)
+    w._record(b)
+    assert w._last == (clock.now - 2, b)

@@ -91,7 +91,9 @@ def test_idle_sessions_are_never_given_a_project(monkeypatch):
     assert source is None
 
 
-def test_a_broken_watcher_never_breaks_the_flush(monkeypatch):
+# Layer 1: the module-level watcher.latest_between swallows a raising watcher
+# before _resolve_project's own guard is reached (see the next-but-one test).
+def test_a_raising_watcher_is_swallowed_before_the_resolver(monkeypatch):
     class Exploding:
         def latest_between(self, a, b):
             raise RuntimeError("boom")
@@ -134,9 +136,20 @@ def test_flush_uses_one_end_ts_and_writes_path_and_source(monkeypatch):
     def capture(*args, **kwargs):
         captured["args"], captured["kwargs"] = args, kwargs
 
+    class TickingClock:
+        # Strictly increasing on every read, so a second time.time() call in
+        # _flush yields a different value and is caught on every run.
+        def __init__(self, first):
+            self.n = first - 1.0
+
+        def time(self):
+            self.n += 1.0
+            return self.n
+
     t = _tracker_with(monkeypatch, None)
     _session(t, start=time.time() - 60)
     start = t._cur["start"]
+    monkeypatch.setattr(tracker, "_time", TickingClock(start + 100.0))
     monkeypatch.setattr(tracker.watcher, "latest_between", fake_latest)
     real_resolve = tracker.projects.resolve
     monkeypatch.setattr(tracker.projects, "resolve",

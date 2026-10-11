@@ -280,7 +280,12 @@ class Watcher:
                     kept.sort(key=lambda kv: kv[1], reverse=True)
                     kept = kept[:_RECENT_MAX]
                 self._recent = dict(kept)
-            self._last = (now, path)
+            # mtime is not monotonic across events: a copy or restore carries
+            # an old mtime. Without this guard a stale file would displace a
+            # fresh save and the real write would fall out of its window.
+            # (_recent above is per-path and must still see every event.)
+            if self._last is None or now >= self._last[0]:
+                self._last = (now, path)
 
     def start(self):
         for r in self.roots:
