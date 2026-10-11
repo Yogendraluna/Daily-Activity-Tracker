@@ -327,3 +327,41 @@ def test_start_watching_sets_instance_on_success(root, monkeypatch):
         assert w is watcher.INSTANCE and w.roots == [root]
     finally:
         w.stop()
+
+
+# -- Readiness: start() returns only once the watches are live ---------------
+def test_start_does_not_return_before_the_watch_is_live(root):
+    """The race: write immediately after start(), with no sleep. Before the
+    readiness wait this lost the event whenever the thread was slow to open
+    its handle."""
+    w = watcher.Watcher([root])
+    w.start()
+    try:
+        assert all(t.ready.is_set() for t in w._threads)
+        t0 = time.time()
+        target = os.path.join(root, "DemoProject", "Blender", "instant.blend")
+        with open(target, "w") as f:
+            f.write("x")
+        assert _settle(w, lambda: w.latest_between(t0, time.time()) is not None,
+                       timeout=1.0)
+        assert w.latest_between(t0, time.time()) == target
+    finally:
+        w.stop()
+
+
+def test_a_root_that_fails_to_open_does_not_block_start(root, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("access denied")
+    monkeypatch.setattr(watcher.win32file, "CreateFile", boom)
+    w = watcher.Watcher([root])
+    began = time.monotonic()
+    w.start()
+    elapsed = time.monotonic() - began
+    try:
+        assert elapsed < watcher.READY_TIMEOUT / 4
+        assert w.roots == [root]
+        assert len(w._threads) == 1
+        w._threads[0].join(2.0)
+        assert not w._threads[0].is_alive()
+    finally:
+        w.stop()

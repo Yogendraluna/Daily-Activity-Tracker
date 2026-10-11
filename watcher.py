@@ -79,6 +79,9 @@ _NOTIFY = (win32con.FILE_NOTIFY_CHANGE_FILE_NAME
 # Writes to the same path closer together than this are one edit, not several.
 DEBOUNCE = 2.0
 
+# Total time start() waits for the watch handles to open.
+READY_TIMEOUT = 2.0
+
 # Upper bound on remembered paths in the debounce table.
 _RECENT_MAX = 512
 
@@ -123,6 +126,9 @@ class _RootThread(threading.Thread):
         self._dir_handle = None
         self._dir_lock = threading.Lock()   # guards _dir_handle
         self._stop_requested = threading.Event()
+        # Set once the directory handle is open (or has definitively failed),
+        # so start() can return only when the watch is live.
+        self.ready = threading.Event()
 
     def run(self):
         try:
@@ -136,10 +142,12 @@ class _RootThread(threading.Thread):
                 self._dir_handle = handle
         except Exception as e:
             _log.warning("cannot watch %s: %s", self.root, e)
+            self.ready.set()            # never leave a waiter blocked on a dead root
             return
 
         try:
             _log.info("watching %s", self.root)
+            self.ready.set()
             while not self._stop_requested.is_set():
                 try:
                     results = win32file.ReadDirectoryChangesW(
@@ -261,6 +269,14 @@ class Watcher:
             t = _RootThread(r, self._record)
             t.start()
             self._threads.append(t)
+        # Return only once every watch is live, so a caller (or a test) that
+        # writes a file right after start() cannot beat the watch and lose the
+        # event for good. Bounded and non-fatal: a slow root must never keep the
+        # app from starting.
+        deadline = _time.monotonic() + READY_TIMEOUT
+        for t in self._threads:
+            if not t.ready.wait(max(0.0, deadline - _time.monotonic())):
+                _log.warning("watch on %s not ready after %.1fs", t.root, READY_TIMEOUT)
         return self
 
     def stop(self):
