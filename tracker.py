@@ -248,6 +248,12 @@ class Tracker(threading.Thread):
         self._watchdog = None
         self.last_tick = _time.time()       # read by the watchdog
         self._written = 0                   # sessions written since start
+        # The last path-derived attribution, reused across title-only session
+        # splits: (app, project, path), or None. A session is keyed on its
+        # window title, so an app that reports its editor area as the title
+        # (Blender, Unreal) is split into many short sessions of which only
+        # one contains the actual write.
+        self._carry = None
         self._last_beat = _time.time()
         global INSTANCE
         INSTANCE = self
@@ -290,10 +296,20 @@ class Tracker(threading.Thread):
             if hit:
                 ref = projects.resolve(hit, roots)
                 if ref:
+                    self._carry = (c["app"], ref.project, hit)
                     return ref.project, hit, "path"
         except Exception:
             _log.exception("project resolution failed; using the title guess")
-        return c["project"], None, "title"
+        # No write in this session. Inherit the last path-derived project, but
+        # only within the same application: switching app ends the carry.
+        # "carry" is a distinct source so the hit rate stays three honest
+        # buckets - observed ("path"), inherited ("carry"), guessed ("title").
+        if self._carry is not None:
+            if self._carry[0] == c["app"]:
+                return self._carry[1], self._carry[2], "carry"
+            self._carry = None
+        # source is only "title" when the heuristic actually produced a project.
+        return c["project"], None, ("title" if c["project"] else None)
 
     def _flush(self):
         c = self._cur

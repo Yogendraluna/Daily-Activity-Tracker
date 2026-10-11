@@ -1,0 +1,3 @@
+# Dev only - the app itself does not import pytest.
+-r requirements.txt
+pytest>=8.0

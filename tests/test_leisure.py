@@ -82,3 +82,37 @@ def test_the_specific_store_markers_still_match():
                  r"C:\Ubisoft\G\g.exe"):
         _, cat, _ = classifier.classify("unmapped.exe", "G", exe_path=path)
         assert cat == "Leisure", path
+
+
+def test_a_game_is_absent_from_work_done_but_present_in_the_breakdown():
+    import summarizer
+    agg = {
+        "total": 5400.0,
+        "by_proj": {("Counter-Strike 2", "General"): 3600.0,
+                    ("Blender", "Beetle Car"): 1800.0},
+        "proj_cat": {("Counter-Strike 2", "General"): "Leisure",
+                     ("Blender", "Beetle Car"): "3D / Modeling"},
+        "proj_count": {("Counter-Strike 2", "General"): 3,
+                       ("Blender", "Beetle Car"): 5},
+        "by_cat": {"Leisure": 3600.0, "3D / Modeling": 1800.0},
+    }
+    tasks, notes = summarizer._rule_based_tasks("1999-01-01", agg, [])
+    text = " ".join(t["text"] for t in tasks)
+    assert "Counter-Strike 2" not in text
+    assert "Beetle Car" in text
+    # The category breakdown still counts the game's time.
+    assert agg["by_cat"]["Leisure"] == 3600.0
+    assert "Leisure" in notes
+
+
+def test_a_path_under_the_anchored_game_library_is_leisure():
+    for path in (r"D:\Games\X\launcher.exe", r"d:/gog/Witcher/witcher.exe"):
+        _, cat, _ = classifier.classify("unmapped.exe", "G", exe_path=path)
+        assert cat == "Leisure", path
+
+
+def test_the_anchored_prefix_does_not_reach_a_nested_games_folder():
+    for path in (r"D:\Script\Games\mytool.exe", r"E:\Games\mytool.exe",
+                 r"D:\GamesWorkshop\mytool.exe", r"D:\EpicGame\UE_5.4\ue.exe"):
+        _, cat, _ = classifier.classify("unmapped.exe", "T", exe_path=path)
+        assert cat == "Other", path

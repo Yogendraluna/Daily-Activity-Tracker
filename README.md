@@ -22,11 +22,12 @@ next day, and full history is kept.
   `YouTube`, `GitHub`, `Stack Overflow`, etc. instead of just a tab title.
 - **Away time is precise**: a locked screen counts as away immediately, and a
   single break is capped so leaving the PC on never inflates "idle".
-- **Project detection** reads the real file path, not the window title. The
+- **Project detection** prefers the real file path over the window title, and
+  falls back to the title when no write is seen. The
   tracker watches the folders listed in `PROJECT_ROOTS` in `config.py` and
   attributes a session to `<Root>\<Project>\…` when a file under one of them
   is written while that app is focused. The tool is taken from the running
-  application, so a PNG from `My Scene\Render\` opened in Photoshop is
+  application, so a PNG from `My Scene\Render\` saved or exported from Photoshop is
   recorded as *My Scene · Photoshop*. Add your own roots there; engine
   installs, game libraries and the Obsidian vault are never watched.
 - At **6:30 PM** a **daily report** is auto-generated. You can regenerate it

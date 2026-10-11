@@ -94,3 +94,9 @@ def test_no_configured_root_is_itself_filtered():
     for root in config.PROJECT_ROOTS:
         for seg in root.split(os.sep):
             assert seg.lower() not in watcher.IGNORED_SEGMENTS, root
+
+
+def test_an_obj_asset_folder_is_interesting():
+    """In a 3D root "obj" is a file format, not a build directory."""
+    assert watcher.is_interesting(r"D:\BlenderProjects\Kailash_3D\obj\Kailash_3D_Face.obj")
+    assert watcher.is_interesting(r"D:\BlenderProjects\Kailash_3D\obj\face_diffuse.png")

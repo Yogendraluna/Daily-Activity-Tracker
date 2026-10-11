@@ -88,6 +88,17 @@ GAME_LIBRARY_MARKERS = (
     os.sep + "ubisoft" + os.sep,
 )
 
+# Drive-anchored game libraries, compared with str.startswith against the
+# normalised path - NOT substrings. These are specific directories on this
+# machine; a folder merely named "Games" deeper in a project root must not
+# match. Deliberately separate from config.NEVER_WATCH, which also lists
+# D:\EpicGame (UE_5.4, RealityScan, Kitbash, FabLibrary - real engines and
+# asset libraries whose work must stay visible).
+GAME_LIBRARY_PREFIXES = (
+    "d:" + os.sep + "games" + os.sep,
+    "d:" + os.sep + "gog" + os.sep,
+)
+
 
 def _is_leisure(exe_l, exe_path):
     """True when this executable is a game rather than a tool."""
@@ -96,6 +107,8 @@ def _is_leisure(exe_l, exe_path):
     if not exe_path:
         return False
     p = str(exe_path).lower().replace("/", os.sep)
+    if p.startswith(GAME_LIBRARY_PREFIXES):
+        return True
     return any(m in p for m in GAME_LIBRARY_MARKERS)
 
 # Suffixes browsers append to their window title -> stripped to get the tab.

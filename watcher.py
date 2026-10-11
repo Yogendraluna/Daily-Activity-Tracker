@@ -13,7 +13,7 @@ import stat
 IGNORED_SEGMENTS = {
     ".git", ".hg", ".svn", ".vs", ".idea", ".gradle",
     "__pycache__", "node_modules", "venv", ".venv", "env",
-    "saved", "intermediate", "deriveddatacache", "binaries", "build", "obj",
+    "saved", "intermediate", "deriveddatacache", "binaries", "build",
     "bin", "dist", ".next", ".cache", "logs",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".superpowers",
     "site-packages", ".expo",
@@ -74,7 +74,6 @@ _log = get_logger("watcher")
 _FILE_LIST_DIRECTORY = 0x0001
 
 _NOTIFY = (win32con.FILE_NOTIFY_CHANGE_FILE_NAME
-           | win32con.FILE_NOTIFY_CHANGE_DIR_NAME
            | win32con.FILE_NOTIFY_CHANGE_LAST_WRITE)
 
 # Writes to the same path closer together than this are one edit, not several.

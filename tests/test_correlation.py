@@ -20,6 +20,7 @@ def _tracker_with(monkeypatch, fake):
     t = tracker.Tracker.__new__(tracker.Tracker)      # no thread, no hooks
     t._cur = None
     t._written = 0
+    t._carry = None
     return t
 
 
@@ -169,3 +170,80 @@ def test_flush_uses_one_end_ts_and_writes_path_and_source(monkeypatch):
     assert kw["url"] is None
     assert t._cur is None
     assert t._written == 1
+
+
+# -- Carrying a path-derived project across title-only session splits -------
+ROOTS = [r"D:\BlenderProjects"]
+BLEND = r"D:\BlenderProjects\Beetle Car\Blender\car.blend"
+
+
+def _resolve_with_write(monkeypatch, t, now, app="Blender"):
+    monkeypatch.setattr(tracker.watcher, "INSTANCE",
+                        FakeWatcher(ts=now - 10, path=BLEND))
+    _session(t, start=now - 60, app=app)
+    return t._resolve_project(t._cur, now, roots=ROOTS)
+
+
+def _resolve_without_write(monkeypatch, t, now, app="Blender", project="Guess",
+                           is_idle=False):
+    monkeypatch.setattr(tracker.watcher, "INSTANCE", FakeWatcher())
+    _session(t, start=now - 30, app=app, project=project)
+    t._cur["is_idle"] = is_idle
+    return t._resolve_project(t._cur, now, roots=ROOTS)
+
+
+def test_a_later_same_app_session_inherits_the_path_project(monkeypatch):
+    now = time.time()
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    assert _resolve_with_write(monkeypatch, t, now)[2] == "path"
+    project, path, source = _resolve_without_write(monkeypatch, t, now + 40)
+    assert project == "Beetle Car"
+    assert path == BLEND
+    assert source == "carry"
+
+
+def test_a_different_app_does_not_inherit_and_clears_the_carry(monkeypatch):
+    now = time.time()
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    _resolve_with_write(monkeypatch, t, now, app="Blender")
+    project, path, source = _resolve_without_write(
+        monkeypatch, t, now + 40, app="Photoshop", project="TitleGuess")
+    assert (project, path, source) == ("TitleGuess", None, "title")
+    assert t._carry is None
+    # Returning to the first app must not resurrect the cleared carry.
+    assert _resolve_without_write(monkeypatch, t, now + 80)[2] == "title"
+
+
+def test_an_idle_session_neither_breaks_nor_clears_the_carry(monkeypatch):
+    now = time.time()
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    _resolve_with_write(monkeypatch, t, now)
+    assert _resolve_without_write(monkeypatch, t, now + 40, app="Idle",
+                                  is_idle=True) == (None, None, None)
+    assert t._carry is not None
+    project, _, source = _resolve_without_write(monkeypatch, t, now + 80)
+    assert (project, source) == ("Beetle Car", "carry")
+
+
+def test_a_fresh_write_replaces_an_existing_carry(monkeypatch):
+    now = time.time()
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    _resolve_with_write(monkeypatch, t, now)
+    other = r"D:\BlenderProjects\Kailash_3D\Blender\temple.blend"
+    monkeypatch.setattr(tracker.watcher, "INSTANCE",
+                        FakeWatcher(ts=now + 100, path=other))
+    _session(t, start=now + 90)
+    project, path, source = t._resolve_project(t._cur, now + 110, roots=ROOTS)
+    assert (project, source) == ("Kailash_3D", "path")
+    project, path, source = _resolve_without_write(monkeypatch, t, now + 150)
+    assert (project, path, source) == ("Kailash_3D", other, "carry")
+
+
+# -- source is only "title" when the heuristic produced a project -----------
+def test_no_write_and_no_title_project_records_no_source(monkeypatch):
+    now = time.time()
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    _session(t, start=now - 60, project=None)
+    assert t._resolve_project(t._cur, now, roots=ROOTS) == (None, None, None)
+    _session(t, start=now - 60, project="")
+    assert t._resolve_project(t._cur, now, roots=ROOTS) == ("", None, None)
