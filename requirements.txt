@@ -14,3 +14,5 @@ google-auth-oauthlib>=1.0
 google-auth-httplib2>=0.1
 # AI summaries use a local LM Studio server via its OpenAI-compatible API,
 # called with the standard library (urllib) — no extra Python package needed.
+# Dev only — the app itself does not import pytest.
+pytest>=8.0
