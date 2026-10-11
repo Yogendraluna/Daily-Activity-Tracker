@@ -663,6 +663,7 @@ const DEFAULT_PALETTE = {
     emberA: "#4ADE80", emberB: "#C9557E",
     coreA: "#D6F7E2", coreB: "#F6DDE6",
     haze1: "rgba(26,79,47,.55)", haze2: "rgba(61,26,38,.42)",
+    glowStrong: "rgba(74,222,128,.28)",
 };
 
 let npKey = null;        // track identity, for the text/artwork
@@ -686,30 +687,44 @@ function applyPalette(p) {
     s.setProperty("--ember-b", q.emberB || DEFAULT_PALETTE.emberB);
     s.setProperty("--core-a", q.coreA || DEFAULT_PALETTE.coreA);
     s.setProperty("--core-b", q.coreB || DEFAULT_PALETTE.coreB);
+    s.setProperty("--glow-strong", q.glowStrong || DEFAULT_PALETTE.glowStrong);
     s.setProperty("--haze-1", q.haze1 || DEFAULT_PALETTE.haze1);
     s.setProperty("--haze-2", q.haze2 || DEFAULT_PALETTE.haze2);
     updateFavicon(q);
 }
 
 /* Re-tint the favicon to the current accent.
-   The sidebar logo is drawn with the accent gradient, so a fixed green tab icon
-   would stop matching its own logo the moment a song changed. Same geometry as
-   static/icons/favicon.svg, redrawn as a data URI. */
+   The sidebar logo is drawn from the live palette, so a fixed tab icon would
+   stop matching its own logo the moment a song changed. Same 32-unit geometry
+   as static/icons/favicon.svg, the #i-mark sprite and the tray icon in app.py,
+   redrawn as a data URI. */
+const MARK_BARS = [[5, 15.6, 22], [7.4, 18.8, 17.2], [10, 22, 12], [13, 25.2, 6]];
+
+/* The sun, as the accent lifted 42% toward white. color-mix() does this in CSS
+   for the sprite; a data URI gets no stylesheet, so it is computed here from
+   the same ratio. Anything the server sends that is not #rrggbb (it can send
+   rgba()) falls through to the accent itself rather than drawing nothing. */
+function sunTint(hex) {
+    const m = /^#([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    const mix = (c) => Math.round(c * .58 + 255 * .42);
+    return "#" + [mix(n >> 16 & 255), mix(n >> 8 & 255), mix(n & 255)]
+        .map((c) => c.toString(16).padStart(2, "0")).join("");
+}
+
 function updateFavicon(q) {
     const link = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
     if (!link) return;
+    const bars = MARK_BARS.map(([x, y, w]) =>
+        `<rect x="${x}" y="${y}" width="${w}" height="2.2" rx="1.1" fill="${q.accent}"/>`).join("");
     const svg =
         `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">` +
-        `<defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1">` +
-        `<stop offset="0" stop-color="${q.accent}"/>` +
-        `<stop offset="1" stop-color="${q.accentDim}"/>` +
-        `</linearGradient></defs>` +
-        `<rect width="32" height="32" rx="8" fill="url(%23t)"/>` +
-        `<path d="M4 16h5.33l4-10.67 5.33 21.33 4-10.67H28" fill="none" ` +
-        `stroke="${q.onAccent}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<rect width="32" height="32" rx="8" fill="#0A0A0A"/>` +
+        `<path d="M5.4 14.2A10.6 10.6 0 0 1 26.6 14.2Z" fill="${sunTint(q.accent)}"/>` +
+        bars +
         `</svg>`;
-    // encodeURIComponent would also escape the '#' in url(#t), so that one
-    // reference is pre-escaped above and '#' in colours is handled here.
+    // No url(#id) references left in the markup, so every '#' here is a colour.
     link.href = "data:image/svg+xml," + svg.replace(/#/g, "%23").replace(/"/g, "'");
 }
 

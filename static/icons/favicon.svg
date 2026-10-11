@@ -1,16 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Daily Activity Tracker">
-    <!-- Same mark as the in-app logo: the activity pulse on a rounded accent
-         tile. Geometry is the #i-activity path scaled from the 24px sprite
-         viewBox to 32px (x1.333), so the favicon and the sidebar logo are the
-         same drawing rather than two things that merely look alike. -->
-    <defs>
-        <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#4ADE80"/>
-            <stop offset="1" stop-color="#2F9E5C"/>
-        </linearGradient>
-    </defs>
-    <rect width="32" height="32" rx="8" fill="url(#tile)"/>
-    <path d="M4 16h5.33l4-10.67 5.33 21.33 4-10.67H28"
-          fill="none" stroke="#0A0A0A" stroke-width="2.8"
-          stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"
+     role="img" aria-label="Daily Activity Tracker">
+    <!-- The mark: a dome setting behind four tapering bars. Same
+         geometry as the #i-mark sprite symbol, the tray icon in
+         app.py and updateFavicon() in app.js - one drawing, four
+         renderers. The tile stays near-black because black is the
+         product's primary; only the sun carries the accent. -->
+    <rect width="32" height="32" rx="8" fill="#0A0A0A"/>
+    <path d="M5.4 14.2A10.6 10.6 0 0 1 26.6 14.2Z" fill="#96ECB5"/>
+    <rect x="5" y="15.6" width="22" height="2.2" rx="1.1" fill="#4ADE80"/>
+    <rect x="7.4" y="18.8" width="17.2" height="2.2" rx="1.1" fill="#4ADE80"/>
+    <rect x="10" y="22" width="12" height="2.2" rx="1.1" fill="#4ADE80"/>
+    <rect x="13" y="25.2" width="6" height="2.2" rx="1.1" fill="#4ADE80"/>
 </svg>

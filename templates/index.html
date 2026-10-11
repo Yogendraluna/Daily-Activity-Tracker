@@ -25,7 +25,19 @@
 <!-- state without a second asset.                                          -->
 <!-- ===================================================================== -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
-    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <!-- The product mark: a dome setting behind four tapering bars. Filled,
+         not stroked, so it overrides .ic{fill:none;stroke:currentColor} with
+         its own presentation attributes. Two-tone on purpose - the sun is the
+         accent lifted toward white, the bars are the accent itself, so the
+         whole mark re-tints with the music like everything else. Geometry is
+         shared with static/icons/favicon.svg, updateFavicon() and app.py. -->
+    <symbol id="i-mark" viewBox="0 0 32 32" fill="var(--accent)" stroke="none">
+        <path d="M5.4 14.2A10.6 10.6 0 0 1 26.6 14.2Z" fill="var(--mark-sun)"/>
+        <rect x="5" y="15.6" width="22" height="2.2" rx="1.1"/>
+        <rect x="7.4" y="18.8" width="17.2" height="2.2" rx="1.1"/>
+        <rect x="10" y="22" width="12" height="2.2" rx="1.1"/>
+        <rect x="13" y="25.2" width="6" height="2.2" rx="1.1"/>
+    </symbol>
     <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M12 14 15.5 9"/><circle cx="12" cy="14" r="8.5"/><path d="M3.5 14h2M18.5 14h2M12 5.5v2"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
     <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
@@ -67,7 +79,7 @@
     <!-- ===================== Sidebar ===================== -->
     <aside class="sidebar">
         <div class="logo">
-            <span class="mark"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg></span>
+            <span class="mark"><svg class="ic" aria-hidden="true"><use href="#i-mark"/></svg></span>
             <span>Activity Tracker<span class="logo-sub">local · private</span></span>
         </div>
         <nav class="nav" aria-label="Sections">

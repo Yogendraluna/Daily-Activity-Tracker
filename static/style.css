@@ -28,6 +28,7 @@
 @property --ember-b     { syntax: "<color>"; inherits: true; initial-value: #C9557E; }
 @property --core-a      { syntax: "<color>"; inherits: true; initial-value: #D6F7E2; }
 @property --core-b      { syntax: "<color>"; inherits: true; initial-value: #F6DDE6; }
+@property --glow-strong { syntax: "<color>"; inherits: true; initial-value: rgba(74,222,128,.28); }
 @property --haze-1      { syntax: "<color>"; inherits: true; initial-value: rgba(26,79,47,.55); }
 @property --haze-2      { syntax: "<color>"; inherits: true; initial-value: rgba(61,26,38,.42); }
 
@@ -38,6 +39,7 @@
     transition:
         --accent 900ms ease, --accent-2 900ms ease, --accent-dim 900ms ease,
         --accent-soft 900ms ease, --accent-line 900ms ease, --on-accent 900ms ease,
+        --glow-strong 900ms ease,
         --wash-1 1200ms ease, --wash-2 1200ms ease,
         --ember-a 2200ms ease, --ember-b 2200ms ease,
         --core-a 2200ms ease, --core-b 2200ms ease,
@@ -61,6 +63,14 @@
        #0A0A0A to go back to fully solid cards. */
     --card-veil:   rgba(10, 10, 10, .84);
 
+    /* The logo sun: the accent lifted toward white. Derived rather than fixed,
+       so the mark holds together at any album hue - a fixed pale tint would
+       drift out of the accent's family and split the mark into two objects.
+       The literal is the fallback for engines without color-mix(); an engine
+       that lacks it drops the second declaration at parse time. */
+    --mark-sun:    #96ECB5;
+    --mark-sun:    color-mix(in srgb, var(--accent) 58%, #fff);
+
     /* -- glass -----------------------------------------------------------
        Frosted surfaces. The base is pure black and the ambient washes are
        very low opacity, so a translucent veil barely moves text contrast
@@ -71,11 +81,21 @@
        every backdrop-filter is its own compositing layer. */
     --glass-blur:   20px;
     --glass-sat:    132%;
-    /* Panes are a LIGHT LIFT, not a dark veil. On a black page a darker
-       translucent fill is invisible by construction — it resolves toward the
-       colour it sits on (measured: 0.3/255 difference). Lifting off the black
-       instead gives a +11/255 step, which reads as a pane catching light. */
-    --glass-card:   rgba(255, 255, 255, .05);
+    /* Pane fill, shared by .card and .stat.
+       Now zero: the panes carry no body tint at all, so you look straight
+       through to the (blurred, saturated) page behind them, and a card is
+       defined purely by its border, rim, bevel and top-corner sheen.
+
+       History, because this value has been argued both ways. A *darker*
+       translucent fill is invisible on a black page by construction - it
+       resolves toward the colour it already sits on (measured: 0.3/255). A
+       white lift at .05 gave a +11/255 step and read as a pane catching light,
+       but it also dragged mid-grey text toward the surface colour (--muted
+       contrast measured 6.99 -> 6.26 on black). At 0 that cost is gone and text
+       contrast is at its maximum; the trade is that on a near-black backdrop
+       there is little left to separate a card from the page except its edges.
+       Raise back toward .05 if the panes read as too weak. */
+    --glass-card:   rgba(255, 255, 255, 0);
     /* Chrome has to OCCLUDE the content scrolling under it, so it keeps a dark
        body — the blur is what turns that content into a smear. */
     --glass-chrome: rgba(24, 24, 27, .62);
@@ -254,12 +274,18 @@ body {
     font-size: 14.5px; font-weight: 600; letter-spacing: -.1px;
     padding: 4px 6px var(--space-4);
 }
+/* The tile is near-black and the mark carries the colour, not the other way
+   round: black is the product's primary, the accent is the guest. The glow
+   used to be a hardcoded green that stayed green through every song - it is
+   now the palette's own --glow-strong, so it moves with the artwork. */
 .logo .mark {
     width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
-    background: linear-gradient(145deg, var(--accent) 0%, var(--accent-dim) 100%);
-    color: var(--on-accent); box-shadow: 0 0 18px rgba(74,222,128,.28); flex-shrink: 0;
+    background: var(--surface);
+    border: 1px solid var(--accent-line);
+    box-shadow: 0 0 18px var(--glow-strong); flex-shrink: 0;
 }
-.logo .mark .ic { stroke-width: 2.1; }
+/* Filled mark, so it needs more of the tile than a 16px stroked glyph did. */
+.logo .mark .ic { width: 21px; height: 21px; }
 .logo-sub { font-family: var(--font-mono); font-size: 10px; color: var(--faint);
             letter-spacing: .06em; text-transform: uppercase; display: block; font-weight: 400; }
 

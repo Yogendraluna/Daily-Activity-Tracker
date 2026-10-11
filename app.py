@@ -43,38 +43,37 @@ def _acquire_single_instance():
 
 
 def _make_icon_image(px=64):
-    """The app mark: activity pulse on a rounded accent tile.
+    """The app mark: a dome setting behind four tapering bars.
 
-    Same geometry as static/icons/favicon.svg and the sidebar logo, so the tray,
-    the browser tab and the UI all show one icon. Drawn at 4x and downsampled
-    because Pillow does not antialias shapes.
+    Same 32-unit geometry as static/icons/favicon.svg, the #i-mark sprite and
+    updateFavicon() in app.js, so the tray, the browser tab and the UI all show
+    one drawing. Drawn at 8x and downsampled because Pillow does not antialias
+    shapes, and the dome's curve shows every stair-step.
+
+    The tray has no live palette - it is built once at startup, outside the
+    page - so it uses the app's own resting accent rather than the album's.
     """
     from PIL import Image, ImageDraw
 
-    S, n = 4, px * 4
-    top, bot, glyph = (0x4A, 0xDE, 0x80), (0x2F, 0x9E, 0x5C), (0x0A, 0x0A, 0x0A)
+    S, n = 8, px * 8
+    u = n / 32.0                                   # one 32-space unit, in pixels
+    coal = (0x0A, 0x0A, 0x0A)
+    bars = (0x4A, 0xDE, 0x80)                      # --accent default
+    # the sun: the accent lifted 42% toward white, as color-mix() does in CSS
+    sun = tuple(round(c * .58 + 255 * .42) for c in bars)
 
-    grad = Image.new("RGB", (n, n))
-    gd = ImageDraw.Draw(grad)
-    for i in range(n * 2):                       # diagonal accent gradient
-        t = i / (n * 2 - 1)
-        gd.line([(i, 0), (0, i)],
-                fill=tuple(round(top[k] + (bot[k] - top[k]) * t) for k in range(3)))
-
-    mask = Image.new("L", (n, n), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, n - 1, n - 1],
-                                           radius=int(8 / 32 * n), fill=255)
     img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    img.paste(grad, (0, 0), mask)
-
-    # the #i-activity path, in the same 32-unit space as the favicon
-    pts = [(x / 32 * n, y / 32 * n) for x, y in
-           ((4, 16), (9.33, 16), (13.33, 5.33), (18.67, 26.67), (22.67, 16), (28, 16))]
     d = ImageDraw.Draw(img)
-    w = int(2.8 / 32 * n)
-    d.line(pts, fill=glyph, width=w, joint="curve")
-    for x, y in (pts[0], pts[-1]):               # round the end caps
-        d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=glyph)
+    d.rounded_rectangle([0, 0, n - 1, n - 1], radius=8 * u, fill=coal)
+
+    cx, cy, r = 16.0, 14.2, 10.6
+    d.pieslice([(cx - r) * u, (cy - r) * u, (cx + r) * u, (cy + r) * u],
+               180, 360, fill=sun)                 # 180-360 is the top half
+
+    h = 2.2
+    for y, hw in ((15.6, 11.0), (18.8, 8.6), (22.0, 6.0), (25.2, 3.0)):
+        d.rounded_rectangle([(cx - hw) * u, y * u, (cx + hw) * u, (y + h) * u],
+                            radius=h * u / 2, fill=bars)
 
     return img.resize((px, px), Image.LANCZOS)
 
