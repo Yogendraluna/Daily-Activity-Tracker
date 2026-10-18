@@ -141,6 +141,13 @@ only the same app can continue it, as today.
 - `realityscan.exe` → RealityScan, `3D / Photogrammetry`
 - `appletv.exe` → Apple TV, `Leisure`, along with any other desktop
   streaming-service apps found in the user's data
+- `adobe premiere pro.exe` → Premiere Pro, `Video / Editing`. Found during
+  planning: the existing `premiere.exe` entry never matches the real
+  executable, so Premiere has been categorised as `Other`. Under the
+  authoring gate its saves would be silently ignored.
+- `meldstudio.exe` → Meld Studio, `Recording`
+- `lockapp.exe`, `shellexperiencehost.exe`, `searchhost.exe` → `System`.
+  The Windows lock screen alone has 4.2 h counted as work today.
 
 The builder should confirm the exact executable names on the user's machine.
 
@@ -209,9 +216,13 @@ Seed lists, all user-editable in `config.py`:
   `gemini.google.com`
 - **Streaming hosts:** `twitch.tv`, `kick.com`, `tv.apple.com`,
   `netflix.com`, `primevideo.com`, `hotstar.com`, `jiocinema.com`,
-  `disneyplus.com`, `music.youtube.com`, and the host behind the user's
-  `… - 1Shows` titles. The builder should read the exact host from the
-  `url` column. About 15 h of the user's browser time sits on that one site.
+  `disneyplus.com`, `music.youtube.com`.
+- **Streaming site names in titles:** `1shows`, `twitch`, `kick`, `netflix`,
+  `prime video`, `hotstar`, `jiocinema`, `disney+`. Found during planning:
+  the user's `… - 1Shows` rows (about 15 h, e.g. *Game of Thrones (2011-2019)
+  - 1Shows*) have **no URL recorded**, so a host rule cannot catch them. A
+  title whose last ` - ` segment, after the browser suffix is stripped, is
+  one of these names is leisure. This check runs together with rule 3.
 
 `topic` is the first matched topic's display name, or `General` when a
 research page matched only through a learning phrase or a docs site.
