@@ -305,7 +305,11 @@ class Tracker(threading.Thread):
         except Exception:
             _log.exception("project resolution failed; using the title guess")
         # No write in this session. Inherit the last path-derived project, but
-        # only within the same application: switching app ends the carry.
+        # only within the same application: switching to a different
+        # file-creating app ends the carry. A non-authoring session (browser,
+        # video, AI chat) returns above and deliberately leaves the carry
+        # alone, so looking something up and returning to the same scene keeps
+        # its project - the same precedent as an idle session.
         # "carry" is a distinct source so the hit rate stays three honest
         # buckets - observed ("path"), inherited ("carry"), guessed ("title").
         if self._carry is not None:

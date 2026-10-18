@@ -271,3 +271,36 @@ def test_a_write_during_a_coding_session_is_credited(monkeypatch):
     _session(t, start=now - 60, app="VS Code", project="main", category="Coding")
     project, _, source = t._resolve_project(t._cur, now, roots=[r"D:\Script"])
     assert (project, source) == ("Expo-Tracker", "path")
+
+
+def test_a_non_authoring_session_neither_uses_nor_clears_the_carry(monkeypatch):
+    now = time.time()
+    fake = FakeWatcher(ts=now - 10,
+                       path=r"D:\BlenderProjects\Beetle Car\Blender\car.blend")
+    t = _tracker_with(monkeypatch, fake)
+    roots = [r"D:\BlenderProjects"]
+    _session(t, start=now - 60)
+    assert t._resolve_project(t._cur, now, roots=roots)[2] == "path"
+    carry = t._carry
+    assert carry is not None
+    fake.path = None                                  # no further writes
+    _session(t, start=now + 1, app="Firefox", project="YouTube", category="Browser")
+    project, path, source = t._resolve_project(t._cur, now + 30, roots=roots)
+    assert (project, path, source) == ("YouTube", None, "title")
+    assert t._carry is carry
+
+
+def test_a_carry_survives_an_alt_tab_to_a_browser(monkeypatch):
+    now = time.time()
+    fake = FakeWatcher(ts=now - 10,
+                       path=r"D:\BlenderProjects\Beetle Car\Blender\car.blend")
+    t = _tracker_with(monkeypatch, fake)
+    roots = [r"D:\BlenderProjects"]
+    _session(t, start=now - 60)
+    t._resolve_project(t._cur, now, roots=roots)      # Blender save starts the carry
+    fake.path = None
+    _session(t, start=now + 1, app="Firefox", project="YouTube", category="Browser")
+    t._resolve_project(t._cur, now + 30, roots=roots)
+    _session(t, start=now + 31, project="GuessedFromTitle")   # back to Blender
+    project, _, source = t._resolve_project(t._cur, now + 60, roots=roots)
+    assert (project, source) == ("Beetle Car", "carry")

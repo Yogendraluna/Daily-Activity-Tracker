@@ -133,7 +133,10 @@ Everything else is excluded: Browser, AI Assistant, Communication, Music,
 System, Leisure, Recording, the new research categories, and `Other`, which
 is every unknown executable. That covers *DLSS 5 Manager* and *Apple TV*. The
 carry follows the same rule: only an accepted path hit can start one, and
-only the same app can continue it, as today.
+only the same app can continue it, as today. A non-authoring session
+(browser, video, AI chat) neither uses nor clears the carry, so looking
+something up and returning to the same app keeps its project; switching to a
+different file-creating app ends it.
 
 `APP_MAP` gains:
 
