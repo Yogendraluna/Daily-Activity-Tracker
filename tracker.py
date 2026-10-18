@@ -24,14 +24,17 @@ import win32process
 
 from applog import get_logger
 from config import (HEARTBEAT_INTERVAL, IDLE_BREAK_CAP, IDLE_THRESHOLD,
-                    POLL_INTERVAL, TRACKER_STALL_AFTER, WORK_START)
+                    POLL_INTERVAL, RESEARCH_CHAIN_BREAK, RESEARCH_LINK_WINDOW,
+                    TRACKER_STALL_AFTER, WORK_START)
 from classifier import classify, BROWSER_EXES, AUTHORING_CATEGORIES
 from database import add_activity
 import browser_url
 import projects
+import research
 import watcher
 
 _log = get_logger()
+_classify_warned = False        # page classification failure is logged once
 
 
 def _idle_seconds():
@@ -254,6 +257,10 @@ class Tracker(threading.Thread):
         # (Blender, Unreal) is split into many short sessions of which only
         # one contains the actual write.
         self._carry = None
+        # (project, end_ts) of the last folder-verified file-creating session,
+        # or of a linked research session that extended it. Research that
+        # starts within RESEARCH_LINK_WINDOW of end_ts is credited to project.
+        self._anchor = None
         self._last_beat = _time.time()
         global INSTANCE
         INSTANCE = self
@@ -265,17 +272,45 @@ class Tracker(threading.Thread):
         return {
             "app": c["app"], "title": c["title"], "category": c["category"],
             "project": c["project"], "is_idle": c["is_idle"], "url": c.get("url"),
+            "topic": c.get("topic"),
             "start_ts": c["start"], "elapsed": max(0.0, _time.time() - c["start"]),
         }
 
     # -- session helpers ----------------------------------------------------
-    def _open(self, app, title, category, project, is_idle, url=None):
+    def _open(self, app, title, category, project, is_idle, url=None,
+              topic=None):
         self._cur = {
             "day": datetime.now().strftime("%Y-%m-%d"),
             "app": app, "title": title, "category": category,
             "project": project, "start": _time.time(), "is_idle": is_idle,
-            "url": url,
+            "url": url, "topic": topic,
         }
+
+    def _resolve_research(self, c, end_ts):
+        """(project, source, topic) for a Research or YouTube Channel session.
+
+        Research is credited to the project the user was working on when they
+        left a folder-verified one within RESEARCH_LINK_WINDOW; otherwise it
+        is stored as "learning" with its topic and no project.
+        """
+        if c["category"] == "YouTube Channel":
+            return "YouTube channel", "channel", None
+        topic = c.get("topic")
+        if (self._anchor is not None
+                and c["start"] - self._anchor[1] <= RESEARCH_LINK_WINDOW):
+            return self._anchor[0], "research", topic
+        return None, "learning", topic
+
+    def _update_anchor(self, c, end_ts, project, source):
+        """Move the research anchor after a session has been attributed."""
+        category = c["category"]
+        if category in AUTHORING_CATEGORIES and source in ("path", "carry"):
+            self._anchor = (project, end_ts)
+        elif category == "Research" and source == "research":
+            self._anchor = (project, end_ts)
+        elif (not c["is_idle"] and category != "Research"
+              and end_ts - c["start"] >= RESEARCH_CHAIN_BREAK):
+            self._anchor = None
 
     def _resolve_project(self, c, end_ts, roots=None):
         """(project, path, source) for a session about to be written.
@@ -325,11 +360,17 @@ class Tracker(threading.Thread):
         if not c:
             return
         end_ts = _time.time()
-        project, path, source = self._resolve_project(c, end_ts)
+        topic = None
+        if c["category"] in ("Research", "YouTube Channel"):
+            project, source, topic = self._resolve_research(c, end_ts)
+            path = None
+        else:
+            project, path, source = self._resolve_project(c, end_ts)
+        self._update_anchor(c, end_ts, project, source)
         add_activity(
             c["day"], c["app"], c["title"], c["category"], project,
             c["start"], end_ts, c["is_idle"], url=c.get("url"),
-            path=path, source=source,
+            path=path, source=source, topic=topic,
         )
         self._written += 1
 
@@ -373,6 +414,23 @@ class Tracker(threading.Thread):
             self._wake.clear()
         self._flush()
         _log.info("tracker stopped (%d sessions written this run)", self._written)
+
+    @staticmethod
+    def _classify_page(title, url, category):
+        """(category, topic) for a browser page. A failure here must never
+        break tracking: it keeps the plain category and is logged once."""
+        global _classify_warned
+        try:
+            kind, topic = research.classify_page(title, url)
+            if kind:
+                return (research.CATEGORY_FOR_KIND[kind],
+                        topic if kind == "research" else None)
+        except Exception:
+            if not _classify_warned:
+                _classify_warned = True
+                _log.exception("page classification failed; recording as %s",
+                               category)
+        return category, None
 
     def _heartbeat(self):
         """Periodic proof-of-life, so a quiet day can be told apart from a dead
@@ -434,10 +492,13 @@ class Tracker(threading.Thread):
 
         if key_cur != key_now or day_changed:
             self._flush()
-            url = None
+            url, topic = None, None
             if exe.lower() in BROWSER_EXES:          # exact site via UI Automation
                 url = browser_url.get_url_safe(hwnd)
                 if url:
                     app, category, project = classify(exe, title, url,
                                                       exe_path=exe_path)
-            self._open(app, title, category, project, False, url)
+                # Every browser session is classified, URL or not: streaming
+                # rows often carry no URL and only the title rule catches them.
+                category, topic = self._classify_page(title, url, category)
+            self._open(app, title, category, project, False, url, topic)

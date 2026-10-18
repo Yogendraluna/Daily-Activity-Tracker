@@ -198,3 +198,12 @@ LM_STUDIO_TIMEOUT = int(os.environ.get("LM_STUDIO_TIMEOUT", "180"))
 NOTE_KEEP = _env_int("AI_TODO_NOTE_KEEP", 20)
 
 APP_NAME = "Daily Activity Tracker"
+
+# ---------------------------------------------------------------------------
+# Research linking (see Tracker._resolve_research)
+# ---------------------------------------------------------------------------
+# A research session is credited to the project the user was working on when
+# they left a folder-verified project no more than this many seconds before it.
+RESEARCH_LINK_WINDOW = 900
+# A non-research, non-idle session at least this long (seconds) breaks a run of tutorials.
+RESEARCH_CHAIN_BREAK = 120
