@@ -8,7 +8,7 @@ import pytest, research
     ("(15) Optimizing the Game Thread | Unreal Fest 2024 - YouTube", None, ("research", "Unreal Engine")),
     ("(64) Kafka Tutorial for Beginners | Everything you need to get started", None, ("research", "Programming")),
     ("(21) OpenAI Dev Day 2026: Everything Announced in 15 Minutes", None, ("research", "AI tools")),
-    ("(7) The 7 Skills You Need to Build AI Agents", None, ("research", "AI tools")),
+    ("(7) The 7 Skills You Need to Build AI Agents - YouTube", None, ("research", "AI tools")),
     ("Obsidian in 24 Minutes - YouTube", None, ("research", "Obsidian")),
     ("(11) 🔴 LIVE: Some Streamer | Black Myth: Wukong Gameplay | Epic Boss Fights", None, ("leisure", None)),
     ("(18) Quarantine Zone (FULL GAME PART 1)", None, ("leisure", None)),
@@ -43,7 +43,7 @@ def test_github_is_not_a_docs_site():
 
 
 def test_terms_match_whole_words_with_optional_plural():
-    assert research.classify_page("Prompts Aren’t Enough: 4 Claude Skills", None) == ("research", "AI tools")
+    assert research.classify_page("Prompts Aren’t Enough: 4 Claude Skills - YouTube", None) == ("research", "AI tools")
     assert research.classify_page("Upgrading the catalogue", None) == (None, None)   # "gpt"/"log" never match inside words
 
 
@@ -54,3 +54,43 @@ def test_degenerate_titles_never_raise(title):
 
 def test_unparseable_url_falls_back_to_title():
     assert research.classify_page("Blender Tutorial", "not a url")[0] == "research"
+
+
+# -- Without a URL (URL capture does not run on every machine) ---------------
+@pytest.mark.parametrize("title,expected", [
+    # A bare topic counts only on a YouTube video or a Google search.
+    ("Conversational MetaHuman - Case Study — Mozilla Firefox", (None, None)),
+    ("Download - Obsidian — Mozilla Firefox", (None, None)),
+    ("(15) Optimizing the Game Thread | Unreal Fest 2024 - YouTube — Mozilla Firefox",
+     ("research", "Unreal Engine")),
+    ("Optimizing the Game Thread | Unreal Fest 2024 - YouTube", ("research", "Unreal Engine")),
+    ("unreal engine blueprint - Google Search — Mozilla Firefox", ("research", "Unreal Engine")),
+    # AI chat by title
+    ("ChatGPT - TA(Dev) - Google Chrome", ("assistant", None)),
+    ("ChatGPT - Logo — Mozilla Firefox", ("assistant", None)),
+    ("ChatGPT — Mozilla Firefox", ("assistant", None)),
+    ("Claude", ("assistant", None)),
+    ("Some chat - Claude — Mozilla Firefox", ("assistant", None)),
+    ("Gemini — Mozilla Firefox", ("assistant", None)),
+    ("(47) Prompts Aren’t Enough: 4 Claude Skills - YouTube — Mozilla Firefox",
+     ("research", "AI tools")),
+    ("ChatGPT - 10 prompts you need - YouTube", ("research", "AI tools")),
+    # YouTube Studio by title
+    ("Channel analytics - YouTube Studio — Mozilla Firefox", ("channel", None)),
+    # Streaming sites by title, including Apple TV's leading U+200E
+    ("‎Watch Severance - Apple TV — Mozilla Firefox", ("leisure", None)),
+    ("‎Apple TV — Mozilla Firefox", ("leisure", None)),
+    ("‏Apple TV‎", ("leisure", None)),
+    ("The Iron Throne - Game of Thrones - 1Tube — Mozilla Firefox", ("leisure", None)),
+    ("SomeStreamer - Watch Live on Kick — Mozilla Firefox", ("leisure", None)),
+])
+def test_title_only_rules(title, expected):
+    assert research.classify_page(title, None) == expected
+
+
+def test_a_docs_site_keeps_the_topic_without_a_video_suffix():
+    assert research.classify_page("Blueprint Basics", "https://dev.epicgames.com/x")         == ("research", "Unreal Engine")
+
+
+def test_strong_learning_phrases_need_no_video_suffix():
+    assert research.classify_page("Kafka Tutorial for Beginners", None)         == ("research", "Programming")

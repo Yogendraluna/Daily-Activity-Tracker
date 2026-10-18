@@ -52,11 +52,14 @@ EXTRA_LEISURE_EXES = []
 # Browser page classification (see research.classify_page)
 #
 # All of these are user-editable; lowercase. Rules apply in this order and the
-# first match wins: YouTube Studio -> channel work; AI_CHAT_HOSTS -> AI
-# assistant; STREAMING_HOSTS or a STREAMING_TITLE_SITES name as the last
+# first match wins: YouTube Studio (host, or "YouTube Studio" as the last
+# " - " part of the title) -> channel work; AI_CHAT_HOSTS or an AI chat title
+# -> AI assistant; STREAMING_HOSTS or a STREAMING_TITLE_SITES name as the last
 # " - " part of the title -> leisure; RESEARCH_STRONG_PHRASES -> research;
-# RESEARCH_LEISURE_PHRASES -> leisure; RESEARCH_TOPICS term or a docs site ->
-# research. Changes take effect on the next app start.
+# RESEARCH_LEISURE_PHRASES -> leisure; a RESEARCH_TOPICS term on a YouTube
+# video or Google search page, or on a docs site -> research. Each host rule
+# has a title fallback because rows can have no URL. Changes take effect on
+# the next app start.
 #   RESEARCH_STRONG_PHRASES   learning words that make a page research even if
 #                             it also looks like leisure ("gameplay tutorial").
 #   RESEARCH_LEISURE_PHRASES  entertainment words ("gameplay", "trailer").
@@ -65,6 +68,11 @@ EXTRA_LEISURE_EXES = []
 #   RESEARCH_DOCS_HOSTS /     documentation and learning sites (exact host or
 #   RESEARCH_DOCS_PREFIXES    subdomain; or any host starting with a prefix).
 #   AI_CHAT_HOSTS             AI chat sites, counted as AI Assistant time.
+#   AI_CHAT_TITLE_PREFIXES /  for rows with no URL: an AI chat page is one
+#   AI_CHAT_TITLE_SITES       whose first " - " part is a PREFIXES name
+#                             ("ChatGPT - Logo") or whose last part, or whole
+#                             title, is a SITES name ("Some chat - Claude").
+#                             Never applied to a YouTube video or a search.
 #   STREAMING_HOSTS           video/streaming sites, counted as leisure.
 #   STREAMING_TITLE_SITES     streaming site names that appear as the last
 #                             " - " part of a page title (for rows with no URL).
@@ -105,9 +113,11 @@ STREAMING_HOSTS = [
     "twitch.tv", "kick.com", "tv.apple.com", "netflix.com", "primevideo.com",
     "hotstar.com", "jiocinema.com", "disneyplus.com", "music.youtube.com",
 ]
+AI_CHAT_TITLE_PREFIXES = ["chatgpt"]
+AI_CHAT_TITLE_SITES = ["chatgpt", "claude", "gemini"]
 STREAMING_TITLE_SITES = [
-    "1shows", "twitch", "kick", "netflix", "prime video", "hotstar",
-    "jiocinema", "disney+",
+    "1shows", "1tube", "twitch", "kick", "watch live on kick", "netflix",
+    "prime video", "hotstar", "jiocinema", "disney+", "apple tv",
 ]
 
 # ---------------------------------------------------------------------------
