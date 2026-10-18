@@ -25,7 +25,7 @@ import win32process
 from applog import get_logger
 from config import (HEARTBEAT_INTERVAL, IDLE_BREAK_CAP, IDLE_THRESHOLD,
                     POLL_INTERVAL, TRACKER_STALL_AFTER, WORK_START)
-from classifier import classify, BROWSER_EXES
+from classifier import classify, BROWSER_EXES, AUTHORING_CATEGORIES
 from database import add_activity
 import browser_url
 import projects
@@ -291,6 +291,10 @@ class Tracker(threading.Thread):
         """
         if c["is_idle"]:
             return None, None, None
+        # Only an application that creates files can be credited with a write
+        # or a carry: a browser or media player that merely had focus must not.
+        if c["category"] not in AUTHORING_CATEGORIES:
+            return c["project"], None, ("title" if c["project"] else None)
         try:
             hit = watcher.latest_between(c["start"], end_ts)
             if hit:

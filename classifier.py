@@ -21,6 +21,14 @@ APP_MAP = {
     "illustrator.exe": ("Illustrator", "2D / Design"),
     "afterfx.exe": ("After Effects", "Video / Motion"),
     "premiere.exe": ("Premiere Pro", "Video / Editing"),
+    "adobe premiere pro.exe": ("Premiere Pro", "Video / Editing"),
+    "pureref.exe": ("PureRef", "2D / Design"),
+    "realityscan.exe": ("RealityScan", "3D / Photogrammetry"),
+    "appletv.exe": ("Apple TV", "Leisure"),
+    "meldstudio.exe": ("Meld Studio", "Recording"),
+    "lockapp.exe": ("Lock screen", "System"),
+    "shellexperiencehost.exe": ("Windows Shell", "System"),
+    "searchhost.exe": ("Windows Shell", "System"),
     "davinci resolve.exe": ("DaVinci Resolve", "Video / Editing"),
     "resolve.exe": ("DaVinci Resolve", "Video / Editing"),
     "obs64.exe": ("OBS Studio", "Recording"),
@@ -57,6 +65,15 @@ APP_MAP = {
     "steamwebhelper.exe": ("Steam", "Leisure"),
     "epicgameslauncher.exe": ("Epic Games Launcher", "Leisure"),
 }
+
+# Categories whose applications create files. Only these may be credited with a
+# file write (or a carried project); a browser, chat or media app that merely
+# had focus while something else wrote a file must not be.
+AUTHORING_CATEGORIES = frozenset({
+    "Coding", "3D / Modeling", "3D / Texturing", "3D / Photogrammetry",
+    "Game Dev", "2D / Design", "Video / Motion", "Video / Editing",
+    "Documents", "Notes",
+})
 
 BROWSER_EXES = {"chrome.exe", "brave.exe", "msedge.exe", "firefox.exe", "opera.exe"}
 

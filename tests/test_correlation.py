@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 import tracker
 
 
@@ -24,9 +26,10 @@ def _tracker_with(monkeypatch, fake):
     return t
 
 
-def _session(t, start, app="Blender", project="GuessedFromTitle"):
+def _session(t, start, app="Blender", project="GuessedFromTitle",
+             category="3D / Modeling"):
     t._cur = {"day": "1999-01-01", "app": app, "title": "x",
-              "category": "3D / Modeling", "project": project,
+              "category": category, "project": project,
               "start": start, "is_idle": False, "url": None}
 
 
@@ -247,3 +250,24 @@ def test_no_write_and_no_title_project_records_no_source(monkeypatch):
     assert t._resolve_project(t._cur, now, roots=ROOTS) == (None, None, None)
     _session(t, start=now - 60, project="")
     assert t._resolve_project(t._cur, now, roots=ROOTS) == ("", None, None)
+
+
+@pytest.mark.parametrize("category", ["Browser", "AI Assistant", "Other",
+                                      "Leisure", "Communication", "Research"])
+def test_a_write_during_a_non_authoring_session_is_not_credited(monkeypatch, category):
+    now = time.time()
+    t = _tracker_with(monkeypatch, FakeWatcher(ts=now - 10,
+        path=r"D:\BlenderProjects\Beetle Car\Blender\car.blend"))
+    _session(t, start=now - 60, app="Firefox", project="YouTube", category=category)
+    project, path, source = t._resolve_project(t._cur, now, roots=[r"D:\BlenderProjects"])
+    assert (project, path) == ("YouTube", None)
+    assert t._carry is None                      # and it never starts a carry
+
+
+def test_a_write_during_a_coding_session_is_credited(monkeypatch):
+    now = time.time()
+    t = _tracker_with(monkeypatch, FakeWatcher(ts=now - 10,
+        path=r"D:\Script\Expo-Tracker\app\main.py"))
+    _session(t, start=now - 60, app="VS Code", project="main", category="Coding")
+    project, _, source = t._resolve_project(t._cur, now, roots=[r"D:\Script"])
+    assert (project, source) == ("Expo-Tracker", "path")

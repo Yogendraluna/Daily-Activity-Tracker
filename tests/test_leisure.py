@@ -1,3 +1,5 @@
+import pytest
+
 import classifier
 
 
@@ -116,3 +118,22 @@ def test_the_anchored_prefix_does_not_reach_a_nested_games_folder():
                  r"D:\GamesWorkshop\mytool.exe", r"D:\EpicGame\UE_5.4\ue.exe"):
         _, cat, _ = classifier.classify("unmapped.exe", "T", exe_path=path)
         assert cat == "Other", path
+
+
+@pytest.mark.parametrize("exe,app,cat", [
+    ("adobe premiere pro.exe", "Premiere Pro", "Video / Editing"),
+    ("pureref.exe", "PureRef", "2D / Design"),
+    ("realityscan.exe", "RealityScan", "3D / Photogrammetry"),
+    ("appletv.exe", "Apple TV", "Leisure"),
+    ("meldstudio.exe", "Meld Studio", "Recording"),
+    ("lockapp.exe", "Lock screen", "System"),
+])
+def test_real_executables_seen_on_this_machine_are_mapped(exe, app, cat):
+    a, c, _ = classifier.classify(exe, "x")
+    assert (a, c) == (app, cat)
+
+
+def test_authoring_categories_exclude_every_non_creating_category():
+    for cat in ("Browser", "AI Assistant", "Communication", "Music", "System",
+                "Leisure", "Recording", "Research", "YouTube Channel", "Other"):
+        assert cat not in classifier.AUTHORING_CATEGORIES
