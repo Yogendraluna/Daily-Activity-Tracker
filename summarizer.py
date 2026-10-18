@@ -36,29 +36,47 @@ def _fmt_dur(seconds):
     return f"{m // 60}h {m % 60}m"
 
 
+def _subject(row):
+    """What a row is *about*. Research rows linked to a project are about that
+    project; unlinked research is learning, grouped by topic. Everything else
+    is about its project, or "General". Works on flushed rows and on the live
+    session (which has no `source`: linking happens at flush)."""
+    if (row.get("category") or "Other") == "Research":
+        if row.get("source") == "research" and row.get("project"):
+            return row["project"]
+        return f"Learning: {row.get('topic') or 'General'}"
+    return row.get("project") or "General"
+
+
 def _aggregate(day):
     """Return structured breakdown for the day (idle excluded). Includes the
-    tracker's in-progress session so 'active time' reflects the app in use now."""
+    tracker's in-progress session so 'active time' reflects the app in use now.
+
+    Groups are keyed (app, subject, category) so that, for example, a Leisure
+    YouTube row and a plain Browser YouTube row stay apart."""
     all_rows = get_activity(day)
     rows = [r for r in all_rows if not r["is_idle"]]
     total = sum(r["duration"] for r in rows)
 
     by_app = defaultdict(float)
     by_cat = defaultdict(float)
-    by_proj = defaultdict(float)          # (app, project) -> seconds
-    proj_cat = {}                          # (app, project) -> category
-    proj_titles = defaultdict(set)
+    by_proj = defaultdict(float)          # (app, subject, category) -> seconds
+    group_titles = defaultdict(set)
+    group_urls = defaultdict(set)
+
+    def add(row, dur):
+        cat = row.get("category") or "Other"
+        key = (row["app"], _subject(row), cat)
+        by_app[row["app"]] += dur
+        by_cat[cat] += dur
+        by_proj[key] += dur
+        if row.get("title"):
+            group_titles[key].add(row["title"])
+        if row.get("url"):
+            group_urls[key].add(row["url"])
+
     for r in rows:
-        cat = r["category"] or "Other"
-        by_app[r["app"]] += r["duration"]
-        by_cat[cat] += r["duration"]
-        proj = r["project"] or "General"
-        by_proj[(r["app"], proj)] += r["duration"]
-        proj_cat[(r["app"], proj)] = cat
-        if r["title"]:
-            proj_titles[(r["app"], proj)].add(r["title"])
-        if r.get("url"):
-            proj_titles[(r["app"], proj)].add(r["url"])
+        add(r, r["duration"])
 
     # Cap each idle block so old/oversized "away" rows can't inflate breaks.
     idle = sum(min(r["duration"], IDLE_BREAK_CAP) for r in all_rows if r["is_idle"])
@@ -71,25 +89,20 @@ def _aggregate(day):
             idle += dur
         else:
             total += dur
-            by_app[live["app"]] += dur
-            by_cat[live["category"] or "Other"] += dur
-            proj = live["project"] or "General"
-            by_proj[(live["app"], proj)] += dur
-            proj_cat[(live["app"], proj)] = live["category"] or "Other"
-            if live["title"]:
-                proj_titles[(live["app"], proj)].add(live["title"])
-            if live.get("url"):
-                proj_titles[(live["app"], proj)].add(live["url"])
+            add(live, dur)
 
+    keys = set(group_titles) | set(group_urls)
     return {
         "total": total,
         "idle": idle,
         "by_app": dict(by_app),
         "by_cat": dict(by_cat),
         "by_proj": dict(by_proj),
-        "proj_cat": proj_cat,
-        "proj_titles": {k: sorted(v)[:8] for k, v in proj_titles.items()},
-        "proj_count": {k: len(v) for k, v in proj_titles.items()},
+        "proj_titles": {k: sorted(group_titles[k] | group_urls[k])[:8]
+                        for k in keys},
+        # Distinct titles (pages/videos/files); URLs only when nothing is titled.
+        "proj_count": {k: len(group_titles[k]) or len(group_urls[k])
+                       for k in keys},
     }
 
 
@@ -104,8 +117,8 @@ MEETING_APPS = {"Zoom", "Microsoft Teams", "Discord", "Slack", "WhatsApp",
 NON_WORK_CATEGORIES = {"Music", "System", "Leisure"}
 
 
-def _is_work(agg, app, proj):
-    return agg["proj_cat"].get((app, proj), "") not in NON_WORK_CATEGORIES
+def _is_work(category):
+    return (category or "") not in NON_WORK_CATEGORIES
 
 
 def _build_context(day):
@@ -116,16 +129,32 @@ def _build_context(day):
     lines.append("WORK ITEMS (each = an app + the subject inferred from its "
                  "file/window/tab titles). The user names files after the "
                  "project, so the subject is the real project/task name:")
-    for (app, proj), sec in sorted(agg["by_proj"].items(), key=lambda x: -x[1]):
-        if sec < 60 or not _is_work(agg, app, proj):
+    for (app, proj, cat), sec in sorted(agg["by_proj"].items(), key=lambda x: -x[1]):
+        if sec < 60 or not _is_work(cat):
             continue
-        titles = agg["proj_titles"].get((app, proj), [])
-        n = agg["proj_count"].get((app, proj), len(titles))
+        key = (app, proj, cat)
+        titles = agg["proj_titles"].get(key, [])
+        n = agg["proj_count"].get(key, len(titles))
         meeting = " [MEETING/CALL app]" if app in MEETING_APPS else ""
-        lines.append(f"- App: {app}{meeting} | Subject: {proj} | "
-                     f"Time: {_fmt_dur(sec)} | Distinct files/tabs: {n}")
-        if titles:
-            lines.append("    titles: " + " | ".join(titles[:6]))
+        if cat == "Research" and not proj.startswith("Learning: "):
+            lines.append(f"- App: {app} | RESEARCH for this project: {proj} | "
+                         f"Time: {_fmt_dur(sec)} | Distinct videos/pages: {n}")
+            shown = titles[:6]
+        elif cat == "Research":
+            lines.append(f"- App: {app} | Subject: {proj} | "
+                         f"Time: {_fmt_dur(sec)} | Distinct videos/pages: {n}")
+            shown = [t for t in titles if not t.startswith(("http://", "https://"))]
+            shown = (shown or titles)[:3]
+        elif cat == "YouTube Channel":
+            lines.append(f"- App: {app} | YouTube channel work | Subject: {proj} | "
+                         f"Time: {_fmt_dur(sec)} | Distinct videos/pages: {n}")
+            shown = titles[:6]
+        else:
+            lines.append(f"- App: {app}{meeting} | Subject: {proj} | "
+                         f"Time: {_fmt_dur(sec)} | Distinct files/tabs: {n}")
+            shown = titles[:6]
+        if shown:
+            lines.append("    titles: " + " | ".join(shown))
 
     lines.append("\nTime by category: " + ", ".join(
         f"{c} {_fmt_dur(s)}" for c, s in
@@ -158,11 +187,19 @@ def _work_item_line(app, proj, sec, n):
 def _rule_based_tasks(day, agg, todos):
     """Build the work-done task list + notes from tracked activity (no model)."""
     items = []
-    for (app, proj), sec in sorted(agg["by_proj"].items(), key=lambda x: -x[1]):
-        if sec < 120 or not _is_work(agg, app, proj):   # skip blips & non-work
+    for (app, proj, cat), sec in sorted(agg["by_proj"].items(), key=lambda x: -x[1]):
+        if sec < 120 or not _is_work(cat):   # skip blips & non-work
             continue
-        n = agg["proj_count"].get((app, proj), 0)
-        items.append(_work_item_line(app, proj, sec, n))
+        n = agg["proj_count"].get((app, proj, cat), 0)
+        if cat == "Research" and proj.startswith("Learning: "):
+            items.append(f"{proj} · {_fmt_dur(sec)}")
+        elif cat == "Research":
+            items.append(f"{proj} — research ({n} videos/pages)")
+        elif cat == "YouTube Channel":
+            named = proj if proj not in ("General", "YouTube") else ""
+            items.append(f"YouTube channel: {named}" if named else "YouTube channel")
+        else:
+            items.append(_work_item_line(app, proj, sec, n))
     for t in todos:                        # fold in completed todos not covered
         if t["done"] and not any(t["text"].lower() in it.lower() for it in items):
             items.append(t["text"])

@@ -185,8 +185,8 @@ def today_activity():
     # Projects & files: drop non-work (Spotify/System) and merge duplicates
     # (e.g. YouTube listed many times) by a normalized app+project key.
     merged = {}
-    for (a, p), s in agg["by_proj"].items():
-        if not _is_work(agg, a, p):
+    for (a, p, cat), s in agg["by_proj"].items():
+        if not _is_work(cat):
             continue
         key = (a, (p or "").strip().lower())
         if key in merged:
@@ -331,8 +331,8 @@ def _report_payload(day):
           "pct": round(s / total * 100)} for c, s in agg["by_cat"].items()],
         key=lambda x: -x["seconds"],
     )
-    n_projects = len({(p or "").strip().lower() for (a, p) in agg["by_proj"].keys()
-                      if _is_work(agg, a, p)})
+    n_projects = len({(p or "").strip().lower() for (a, p, cat) in agg["by_proj"].keys()
+                      if _is_work(cat)})
     n_apps = len(agg["by_app"])
     gen_ts = rep["generated_ts"] if rep else None
     return {
