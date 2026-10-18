@@ -195,3 +195,14 @@ def test_a_browser_session_without_a_url_is_still_classified(monkeypatch):
                  "Game of Thrones (2011-2019) - 1Shows - Mozilla Firefox")
     t._tick()
     assert t._cur["category"] == "Leisure"
+
+
+def test_a_carry_session_moves_the_anchor(rig):
+    # The save is at t=0; the session the user leaves for a tutorial is a later
+    # Blender session with no write of its own (source "carry"). Research at
+    # t=1500 is 1500 s after the save, so it can only link via the carry.
+    _save_beetle_car(rig)
+    carried = rig.run(0, 1000, "3D / Modeling", app="Blender", project="Guess")
+    assert (carried["project"], carried["source"]) == ("Beetle Car", "carry")
+    row = rig.run(1500, 1600, "Research", app="Firefox", topic="Blender")
+    assert (row["project"], row["source"]) == ("Beetle Car", "research")
