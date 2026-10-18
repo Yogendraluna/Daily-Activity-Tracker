@@ -17,6 +17,9 @@ IGNORED_SEGMENTS = {
     "bin", "dist", ".next", ".cache", "logs",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".superpowers",
     "site-packages", ".expo",
+    # Running programs' caches and scratch space (e.g. Expo-Tracker's
+    # database\http_cache), never authored work.
+    "cache", "caches", "http_cache", "tmp", "temp",
 }
 
 # Extensions that are never the thing you were working on.
@@ -33,6 +36,18 @@ IGNORED_SUFFIXES = (
 IGNORED_PREFIXES = ("~$", "~", ".#", ".~lock.")
 
 
+def _is_log_name(name):
+    """True if this file name is a log, whatever its extension.
+
+    Running programs inside a root write logs under any extension, as
+    QuantLab's eod_log.txt did. The case-folded stem (name minus its last
+    extension) must be `log` or end in `_log`, `-log` or `.log`; words that
+    merely end in "log" (CHANGELOG, blog, catalog) are authored files.
+    """
+    stem = os.path.splitext(str(name))[0].lower()
+    return stem == "log" or stem.endswith(("_log", "-log", ".log"))
+
+
 def is_interesting(path):
     """True if this write plausibly represents work the user did."""
     if not path:
@@ -44,6 +59,8 @@ def is_interesting(path):
 
     low = name.lower()
     if low.endswith(IGNORED_SUFFIXES):
+        return False
+    if _is_log_name(name):
         return False
     if any(name.startswith(p) for p in IGNORED_PREFIXES):
         return False
@@ -235,10 +252,29 @@ class Watcher:
                 return True
         return False
 
+    def _below_root(self, path):
+        """The part of `path` under the longest root that contains it.
+
+        Folders above a root must never veto a write: a root that itself sits
+        under e.g. AppData/Local/Temp would otherwise be filtered whole. With no
+        matching root the full path is returned unchanged.
+        """
+        target = _norm(path)
+        best = None
+        for r in self.roots:
+            n = _norm(r)
+            if _is_under(target, n) and (best is None or len(n) > len(best)):
+                best = n
+        if best is None:
+            return path
+        # normcase keeps length, so the offset is valid in the original casing.
+        original = os.path.normpath(os.path.abspath(str(path)))
+        return original[len(best):].lstrip(os.sep) or os.path.basename(original)
+
     def _record(self, path):
         if self._is_own_output(path):
             return
-        if not is_interesting(path):
+        if not is_interesting(self._below_root(path)):
             return
         # Require a path that currently exists as a file. A negative
         # os.path.isdir() check is not enough: is_interesting only inspects

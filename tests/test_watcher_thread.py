@@ -179,6 +179,21 @@ def test_a_sibling_with_the_same_prefix_is_still_recorded(root, data_dir):
     assert w.latest_between(0, time.time() + 1) == p
 
 
+def test_folders_above_the_root_never_veto_a_write(tmp_path):
+    """The root itself sits under a folder called 'temp' (as pytest's tmp_path
+    does under AppData/Local/Temp); only segments below the root count."""
+    r = tmp_path / "temp" / "root"
+    (r / "Proj").mkdir(parents=True)
+    w = watcher.Watcher([str(r)])
+    p = _touch(str(r / "Proj" / "notes.md"))
+    w._record(p)
+    assert w.latest_between(0, time.time() + 1) == p
+    # ...while a cache folder *below* the root is still filtered.
+    w2 = watcher.Watcher([str(r)])
+    w2._record(_touch(str(r / "Proj" / "cache" / "x.md")))
+    assert w2.latest_between(0, time.time() + 1) is None
+
+
 # -- Directory events must not be recorded ----------------------------------
 def test_a_directory_event_is_not_recorded_but_a_file_is(root):
     """is_interesting only checks parent segments, so the event on the
@@ -186,7 +201,7 @@ def test_a_directory_event_is_not_recorded_but_a_file_is(root):
     w = watcher.Watcher([root])
     saved = os.path.join(root, "DemoProject", "Saved")
     os.makedirs(saved)
-    assert watcher.is_interesting(saved)         # the filter alone lets it through
+    assert watcher.is_interesting(w._below_root(saved))   # the filter alone lets it through
     w._record(saved)
     assert w.latest_between(0, time.time() + 1) is None
 

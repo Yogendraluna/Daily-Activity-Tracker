@@ -81,8 +81,8 @@ def test_tooling_caches_are_ignored():
 
 
 def test_a_unity_style_library_folder_is_still_interesting():
-    # Deliberately NOT filtered: "Library" and "Temp" are plausible authored
-    # folder names and a false drop costs more than the noise they catch.
+    # Deliberately NOT filtered: "Library" is a plausible authored
+    # folder name and a false drop costs more than the noise they catch.
     assert watcher.is_interesting(r"D:\BlenderProjects\Beetle Car\Library\ref.png")
 
 
@@ -100,3 +100,33 @@ def test_an_obj_asset_folder_is_interesting():
     """In a 3D root "obj" is a file format, not a build directory."""
     assert watcher.is_interesting(r"D:\BlenderProjects\Kailash_3D\obj\Kailash_3D_Face.obj")
     assert watcher.is_interesting(r"D:\BlenderProjects\Kailash_3D\obj\face_diffuse.png")
+
+
+def test_http_cache_and_cache_folders_are_ignored():
+    assert not watcher.is_interesting(
+        r"D:\Script\Expo-Tracker\database\http_cache\28\2842d45f.json")
+    assert not watcher.is_interesting(r"D:\Script\QuantLab\data\cache\x.parquet")
+    assert not watcher.is_interesting(r"D:\Script\Proj\caches\a.bin")
+    assert not watcher.is_interesting(r"D:\Script\Proj\tmp\a.txt")
+    assert not watcher.is_interesting(r"D:\Script\Proj\temp\a.txt")
+
+
+def test_log_named_files_are_ignored_whatever_their_extension():
+    assert not watcher.is_interesting(r"D:\Script\QuantLab\data\paper\eod_log.txt")
+    assert not watcher.is_interesting(r"D:\Script\Proj\server-log.json")
+    assert not watcher.is_interesting(r"D:\Script\Proj\run.log.txt")
+    assert not watcher.is_interesting(r"D:\Script\Proj\LOG.txt")
+
+
+def test_words_merely_ending_in_log_are_still_interesting():
+    assert watcher.is_interesting(r"D:\Script\Proj\CHANGELOG.md")
+    assert watcher.is_interesting(r"D:\Script\Proj\blog.md")
+    assert watcher.is_interesting(r"D:\Script\Proj\catalog.json")
+
+
+def test_is_log_name_takes_a_file_name():
+    assert watcher._is_log_name("eod_log.txt")
+    assert watcher._is_log_name("LOG.txt")
+    assert watcher._is_log_name("run.log.txt")
+    assert not watcher._is_log_name("CHANGELOG.md")
+    assert not watcher._is_log_name("notes.txt")
