@@ -49,6 +49,68 @@ NEVER_WATCH = [
 EXTRA_LEISURE_EXES = []
 
 # ---------------------------------------------------------------------------
+# Browser page classification (see research.classify_page)
+#
+# All of these are user-editable; lowercase. Rules apply in this order and the
+# first match wins: YouTube Studio -> channel work; AI_CHAT_HOSTS -> AI
+# assistant; STREAMING_HOSTS or a STREAMING_TITLE_SITES name as the last
+# " - " part of the title -> leisure; RESEARCH_STRONG_PHRASES -> research;
+# RESEARCH_LEISURE_PHRASES -> leisure; RESEARCH_TOPICS term or a docs site ->
+# research. Changes take effect on the next app start.
+#   RESEARCH_STRONG_PHRASES   learning words that make a page research even if
+#                             it also looks like leisure ("gameplay tutorial").
+#   RESEARCH_LEISURE_PHRASES  entertainment words ("gameplay", "trailer").
+#   RESEARCH_TOPICS           ordered (display name, [terms]); the first entry
+#                             with a matching term names the research topic.
+#   RESEARCH_DOCS_HOSTS /     documentation and learning sites (exact host or
+#   RESEARCH_DOCS_PREFIXES    subdomain; or any host starting with a prefix).
+#   AI_CHAT_HOSTS             AI chat sites, counted as AI Assistant time.
+#   STREAMING_HOSTS           video/streaming sites, counted as leisure.
+#   STREAMING_TITLE_SITES     streaming site names that appear as the last
+#                             " - " part of a page title (for rows with no URL).
+RESEARCH_STRONG_PHRASES = [
+    "tutorial", "how to", "course", "beginner", "guide", "tips", "tricks",
+    "explained", "breakdown", "masterclass", "lesson", "crash course",
+    "deep dive", "getting started", "in N minutes",
+]
+RESEARCH_LEISURE_PHRASES = [
+    "gameplay", "game play", "let's play", "playthrough", "full game",
+    "boss fight", "live:", "🔴", "trailer", "crate opening",
+    "reaction", "highlights", "full tour",
+]
+RESEARCH_TOPICS = [
+    ("Unreal Engine", ["unreal", "ue5", "ue4", "unreal fest", "metahuman",
+                       "niagara", "blueprint"]),
+    ("Blender", ["blender"]),
+    ("Substance", ["substance"]),
+    ("ZBrush", ["zbrush"]),
+    ("Maya", ["maya"]),
+    ("Houdini", ["houdini"]),
+    ("AI tools", ["claude", "openai", "chatgpt", "gpt", "llm", "ai agent",
+                  "mcp", "dev day", "prompt"]),
+    ("Programming", ["python", "kafka", "react", "javascript",
+                     "coding agent", "codebase"]),
+    ("3D / Real-time", ["shader", "lighting", "rendering", "optimization",
+                        "game thread"]),
+    ("Obsidian", ["obsidian"]),
+]
+RESEARCH_DOCS_HOSTS = [
+    "dev.epicgames.com", "docs.blender.org", "stackoverflow.com", "arxiv.org",
+]
+RESEARCH_DOCS_PREFIXES = ("docs.", "learn.", "developer.")
+AI_CHAT_HOSTS = [
+    "chatgpt.com", "chat.openai.com", "claude.ai", "gemini.google.com",
+]
+STREAMING_HOSTS = [
+    "twitch.tv", "kick.com", "tv.apple.com", "netflix.com", "primevideo.com",
+    "hotstar.com", "jiocinema.com", "disneyplus.com", "music.youtube.com",
+]
+STREAMING_TITLE_SITES = [
+    "1shows", "twitch", "kick", "netflix", "prime video", "hotstar",
+    "jiocinema", "disney+",
+]
+
+# ---------------------------------------------------------------------------
 # Work hours / behaviour
 #
 # All four values can be overridden with environment variables (handy for
