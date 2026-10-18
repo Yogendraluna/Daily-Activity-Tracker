@@ -5,6 +5,7 @@ The filter (is_interesting) is pure; the Watcher class below runs one daemon
 thread per declared root and remembers the most recent interesting write.
 """
 import os
+import re
 import stat
 
 # Whole path segments that mean "generated, not authored". Matched case-folded
@@ -35,6 +36,12 @@ IGNORED_SUFFIXES = (
 # Filename prefixes used by editors and Office for lock / scratch files.
 IGNORED_PREFIXES = ("~$", "~", ".#", ".~lock.")
 
+# Atomic-write scratch names: an editor or agent writes
+# "design.md.tmp.30928.d174bc00854c" and renames it over the real file, and
+# `sed -i` writes "sedAb12Cd" beside it. The rename's target is the real save.
+ATOMIC_TEMP_MARKER = ".tmp."
+_SED_TEMP_RE = re.compile(r"^sed[A-Za-z0-9]{6}$")
+
 
 def _is_log_name(name):
     """True if this file name is a log, whatever its extension.
@@ -63,6 +70,8 @@ def is_interesting(path):
     if _is_log_name(name):
         return False
     if any(name.startswith(p) for p in IGNORED_PREFIXES):
+        return False
+    if ATOMIC_TEMP_MARKER in low or _SED_TEMP_RE.match(name):
         return False
 
     head = os.path.dirname(norm)

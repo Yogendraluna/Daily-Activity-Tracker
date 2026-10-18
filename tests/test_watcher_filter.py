@@ -130,3 +130,20 @@ def test_is_log_name_takes_a_file_name():
     assert watcher._is_log_name("run.log.txt")
     assert not watcher._is_log_name("CHANGELOG.md")
     assert not watcher._is_log_name("notes.txt")
+
+
+def test_atomic_write_temp_names_are_ignored():
+    assert not watcher.is_interesting(
+        r"D:\Script\Proj\docs\design.md.tmp.30928.d174bc00854c")
+    assert not watcher.is_interesting(r"D:\Script\Proj\src\main.py.TMP.1.ab")
+
+
+def test_sed_temp_names_are_ignored():
+    assert not watcher.is_interesting(r"D:\Script\Proj\src\sedAb12Cd")
+    assert not watcher.is_interesting(r"D:\Script\Proj\sed0x9KzQ")
+
+
+def test_names_that_only_resemble_temp_names_are_kept():
+    for name in ("sed.py", "sedAb12C", "sedAb12Cde", "sedAb12Cd.txt",
+                 "notes.tmpl.md", "template.md"):
+        assert watcher.is_interesting("D:\\Script\\Proj\\" + name), name
