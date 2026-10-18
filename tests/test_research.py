@@ -78,9 +78,9 @@ def test_unparseable_url_falls_back_to_title():
     # YouTube Studio by title
     ("Channel analytics - YouTube Studio — Mozilla Firefox", ("channel", None)),
     # Streaming sites by title, including Apple TV's leading U+200E
-    ("‎Watch Severance - Apple TV — Mozilla Firefox", ("leisure", None)),
-    ("‎Apple TV — Mozilla Firefox", ("leisure", None)),
-    ("‏Apple TV‎", ("leisure", None)),
+    ("\u200eWatch Severance - Apple TV — Mozilla Firefox", ("leisure", None)),
+    ("\u200eApple TV — Mozilla Firefox", ("leisure", None)),
+    ("\u200fApple TV\u200e", ("leisure", None)),
     ("The Iron Throne - Game of Thrones - 1Tube — Mozilla Firefox", ("leisure", None)),
     ("SomeStreamer - Watch Live on Kick — Mozilla Firefox", ("leisure", None)),
 ])
@@ -89,8 +89,10 @@ def test_title_only_rules(title, expected):
 
 
 def test_a_docs_site_keeps_the_topic_without_a_video_suffix():
-    assert research.classify_page("Blueprint Basics", "https://dev.epicgames.com/x")         == ("research", "Unreal Engine")
+    assert research.classify_page("Blueprint Basics", "https://dev.epicgames.com/x") \
+        == ("research", "Unreal Engine")
 
 
 def test_strong_learning_phrases_need_no_video_suffix():
-    assert research.classify_page("Kafka Tutorial for Beginners", None)         == ("research", "Programming")
+    assert research.classify_page("Kafka Tutorial for Beginners", None) \
+        == ("research", "Programming")
