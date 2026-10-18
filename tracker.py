@@ -23,8 +23,8 @@ import win32gui
 import win32process
 
 from applog import get_logger
-from config import (HEARTBEAT_INTERVAL, IDLE_BREAK_CAP, IDLE_THRESHOLD,
-                    POLL_INTERVAL, RESEARCH_CHAIN_BREAK, RESEARCH_LINK_WINDOW,
+from config import (CARRY_EXPIRY, HEARTBEAT_INTERVAL, IDLE_BREAK_CAP,
+                    IDLE_THRESHOLD, POLL_INTERVAL, RESEARCH_CHAIN_BREAK, RESEARCH_LINK_WINDOW,
                     TRACKER_STALL_AFTER, WORK_START)
 from classifier import classify, BROWSER_EXES, AUTHORING_CATEGORIES
 from database import add_activity
@@ -257,6 +257,9 @@ class Tracker(threading.Thread):
         # (Blender, Unreal) is split into many short sessions of which only
         # one contains the actual write.
         self._carry = None
+        # End time of the last session that wrote a file or used the carry.
+        # The carry expires CARRY_EXPIRY seconds after it.
+        self._carry_end = None
         # (project, end_ts) of the last folder-verified file-creating session,
         # or of a linked research session that extended it. Research that
         # starts within RESEARCH_LINK_WINDOW of end_ts is credited to project.
@@ -336,6 +339,7 @@ class Tracker(threading.Thread):
                 ref = projects.resolve(hit, roots)
                 if ref:
                     self._carry = (c["app"], ref.project, hit)
+                    self._carry_end = end_ts
                     return ref.project, hit, "path"
         except Exception:
             _log.exception("project resolution failed; using the title guess")
@@ -344,11 +348,17 @@ class Tracker(threading.Thread):
         # file-creating app ends the carry. A non-authoring session (browser,
         # video, AI chat) returns above and deliberately leaves the carry
         # alone, so looking something up and returning to the same scene keeps
-        # its project - the same precedent as an idle session.
+        # its project - the same precedent as an idle session. The carry also
+        # expires once CARRY_EXPIRY (15 minutes) passes without a session of
+        # that app that wrote a file or carried the project, so an evening of
+        # games or video does not hand yesterday's project to whatever is
+        # opened next. Each carried session refreshes it.
         # "carry" is a distinct source so the hit rate stays three honest
         # buckets - observed ("path"), inherited ("carry"), guessed ("title").
         if self._carry is not None:
-            if self._carry[0] == c["app"]:
+            if (self._carry[0] == c["app"]
+                    and c["start"] - self._carry_end <= CARRY_EXPIRY):
+                self._carry_end = end_ts
                 return self._carry[1], self._carry[2], "carry"
             self._carry = None
         # source is only "title" when the heuristic actually produced a project.

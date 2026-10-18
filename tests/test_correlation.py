@@ -304,3 +304,51 @@ def test_a_carry_survives_an_alt_tab_to_a_browser(monkeypatch):
     _session(t, start=now + 31, project="GuessedFromTitle")   # back to Blender
     project, _, source = t._resolve_project(t._cur, now + 60, roots=roots)
     assert (project, source) == ("Beetle Car", "carry")
+
+
+# -- The carry expires after CARRY_EXPIRY without a file-creating session ----
+def _run(monkeypatch, t, start, end, app="Blender", category="3D / Modeling",
+         write=False):
+    """Resolve one session [start, end] (offsets from T); return the source."""
+    T = 1_000_000.0
+    monkeypatch.setattr(tracker.watcher, "INSTANCE",
+                        FakeWatcher(ts=T + start + 1, path=BLEND) if write
+                        else FakeWatcher())
+    _session(t, start=T + start, app=app, project="TitleGuess",
+             category=category)
+    return t._resolve_project(t._cur, T + end, roots=ROOTS)
+
+
+def test_the_carry_expiry_is_fifteen_minutes():
+    assert tracker.CARRY_EXPIRY == 900
+
+
+def test_the_carry_expires_after_hours_of_something_else(monkeypatch):
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    assert _run(monkeypatch, t, -60, 0, write=True)[2] == "path"
+    _run(monkeypatch, t, 0, 3 * 3600, app="Some Game", category="Leisure")
+    project, path, source = _run(monkeypatch, t, 3 * 3600, 3 * 3600 + 60)
+    assert (project, path, source) == ("TitleGuess", None, "title")
+    assert t._carry is None
+
+
+def test_a_short_lookup_keeps_the_carry(monkeypatch):
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    _run(monkeypatch, t, -60, 0, write=True)
+    _run(monkeypatch, t, 0, 600, app="Firefox", category="Browser")
+    project, _, source = _run(monkeypatch, t, 600, 660)
+    assert (project, source) == ("Beetle Car", "carry")
+
+
+def test_back_to_back_carry_sessions_keep_refreshing_it(monkeypatch):
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    _run(monkeypatch, t, -60, 0, write=True)
+    # 1600 s after the save, but only 750 s after the carried session ended.
+    assert _run(monkeypatch, t, 800, 850)[1:] == (BLEND, "carry")
+    assert _run(monkeypatch, t, 1600, 1650)[1:] == (BLEND, "carry")
+
+
+def test_the_expiry_counts_from_the_end_of_the_last_session(monkeypatch):
+    t = _tracker_with(monkeypatch, FakeWatcher())
+    _run(monkeypatch, t, -60, 0, write=True)
+    assert _run(monkeypatch, t, 901, 960)[2] == "title"

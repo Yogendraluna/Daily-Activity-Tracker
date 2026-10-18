@@ -217,3 +217,10 @@ APP_NAME = "Daily Activity Tracker"
 RESEARCH_LINK_WINDOW = 900
 # A non-research, non-idle session at least this long (seconds) breaks a run of tutorials.
 RESEARCH_CHAIN_BREAK = 120
+
+# A file-creating app keeps the project of its last folder-verified write
+# across window-title changes (the "carry", see Tracker._resolve_project) only
+# while it keeps being used: once this many seconds pass without a session of
+# that app that wrote a file or carried the project, the carry expires and the
+# app falls back to its window title.
+CARRY_EXPIRY = 900
