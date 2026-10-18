@@ -61,6 +61,7 @@ def init_db():
                 url       TEXT,
                 path      TEXT,
                 source    TEXT,
+                topic     TEXT,
                 start_ts  REAL    NOT NULL,
                 end_ts    REAL    NOT NULL,
                 duration  INTEGER NOT NULL,
@@ -175,6 +176,10 @@ def init_db():
             # How `project` was derived: 'path' (a real file write) or 'title'
             # (the window-title heuristic). NULL means pre-watcher.
             conn.execute("ALTER TABLE activity ADD COLUMN source TEXT")
+        if "topic" not in acols:
+            # Research topic for browser pages not linked to a project, shown as
+            # "Learning: <topic>". NULL on every other row.
+            conn.execute("ALTER TABLE activity ADD COLUMN topic TEXT")
         lcols = {r["name"] for r in conn.execute("PRAGMA table_info(links)")}
         if "icon_dark" not in lcols:
             # Whether the icon is a dark glyph, so the UI can plate it.
@@ -207,17 +212,17 @@ def meta_set(key, value):
 # activity
 # ---------------------------------------------------------------------------
 def add_activity(day, app, title, category, project, start_ts, end_ts, is_idle,
-                 url=None, path=None, source=None):
+                 url=None, path=None, source=None, topic=None):
     duration = max(0, int(round(end_ts - start_ts)))
     if duration <= 0:
         return
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO activity
-               (day, app, title, category, project, url, path, source,
+               (day, app, title, category, project, url, path, source, topic,
                 start_ts, end_ts, duration, is_idle)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (day, app, title, category, project, url, path, source,
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (day, app, title, category, project, url, path, source, topic,
              start_ts, end_ts, duration, int(is_idle)),
         )
 

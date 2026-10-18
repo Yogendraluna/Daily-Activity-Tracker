@@ -103,3 +103,54 @@ def test_migration_adds_path_and_source_to_a_pre_branch_table(tmp_path, monkeypa
     database.init_db()                       # second run changes nothing
     assert rows() == first
     assert _cols(str(db), "activity") == cols_before
+
+
+def test_topic_column_is_added_to_a_pre_change_table(tmp_path, monkeypatch):
+    """The table as it was just before the topic column existed: it has path
+    and source (the previous change) but no topic. Migration must add topic
+    and keep the existing row."""
+    db = tmp_path / "pre_topic.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        """CREATE TABLE activity (
+               id        INTEGER PRIMARY KEY AUTOINCREMENT,
+               day       TEXT    NOT NULL,
+               app       TEXT    NOT NULL,
+               title     TEXT,
+               category  TEXT,
+               project   TEXT,
+               url       TEXT,
+               path      TEXT,
+               source    TEXT,
+               start_ts  REAL    NOT NULL,
+               end_ts    REAL    NOT NULL,
+               duration  INTEGER NOT NULL,
+               is_idle   INTEGER NOT NULL DEFAULT 0
+           )""")
+    conn.execute(
+        "INSERT INTO activity (day, app, title, category, project, url, path,"
+        " source, start_ts, end_ts, duration, is_idle)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("1999-01-01", "Blender", "a", "3D / Modeling", "Old", None, None,
+         "title", 1000.0, 1060.0, 60, 0))
+    conn.commit()
+    conn.close()
+    assert "topic" not in _cols(str(db), "activity")
+
+    monkeypatch.setattr(database, "DB_PATH", str(db))
+    database.init_db()
+    assert "topic" in _cols(str(db), "activity")
+    row = database.get_activity("1999-01-01")[0]
+    assert row["topic"] is None and row["project"] == "Old"
+    assert row["source"] == "title"
+
+
+def test_add_activity_stores_topic(tmp_path, monkeypatch):
+    db = tmp_path / "topic.db"
+    monkeypatch.setattr(database, "DB_PATH", str(db))
+    database.init_db()
+    database.add_activity("1999-01-02", "Firefox", "t", "Research", None,
+                          1000.0, 1100.0, 0, source="learning",
+                          topic="Unreal Engine")
+    row = database.get_activity("1999-01-02")[0]
+    assert (row["source"], row["topic"]) == ("learning", "Unreal Engine")
