@@ -136,7 +136,11 @@ carry follows the same rule: only an accepted path hit can start one, and
 only the same app can continue it, as today. A non-authoring session
 (browser, video, AI chat) neither uses nor clears the carry, so looking
 something up and returning to the same app keeps its project; switching to a
-different file-creating app ends it.
+different file-creating app ends it. The carry also expires after 15 minutes
+(`CARRY_EXPIRY`) without a file-creating session of that app, i.e. one that
+wrote a file or itself carried the project; each such session refreshes it.
+Without this, an app reopened after an evening of games would inherit the
+afternoon's project.
 
 `APP_MAP` gains:
 
@@ -179,19 +183,26 @@ is rare for them.
 `leisure`, `channel`, `assistant`, or `None`. `topic` is a display name or
 `None`.
 
-Normalisation: strip YouTube's notification counter (`(7) `), trailing
-` - YouTube` and browser suffixes, and case-fold.
+Normalisation: strip U+200E / U+200F marks, YouTube's notification counter
+(`(7) `), trailing ` - YouTube` and browser suffixes, and case-fold.
+
+**URLs are not captured on this machine** (the app's interpreter lacks
+`uiautomation`; none of 26,376 rows has a URL), so every host rule has a
+title fallback in the same slot, and a bare topic needs a title that shows
+the page is a video or a search. Title-only, a bare topic also matched
+ChatGPT chats, the user's own portfolio page and *Download - Obsidian*
+(~458 min of false research on real data).
 
 Rules, first match wins:
 
 | # | Condition | kind |
 |---|---|---|
-| 1 | URL host is `studio.youtube.com` | channel |
-| 2 | URL host is an **AI chat** host | assistant |
-| 3 | URL host is a **streaming** host | leisure |
+| 1 | URL host is `studio.youtube.com`, or the title's last ` - ` segment is `YouTube Studio` | channel |
+| 2 | URL host is an **AI chat** host; or, unless the title ends ` - YouTube` / ` - Google Search`, its first segment is `ChatGPT` or its last segment (or whole title) is `ChatGPT`, `Claude` or `Gemini` | assistant |
+| 3 | URL host is a **streaming** host, or the title's last segment is a **streaming site name** | leisure |
 | 4 | title contains a **strong learning** phrase | research |
 | 5 | title contains a **leisure** phrase | leisure |
-| 6 | title contains a **tech topic**, or the URL is a **docs / learning site** | research |
+| 6 | title contains a **tech topic** and either ends ` - YouTube` / ` - Google Search` or the URL is a docs site; or the URL is a **docs / learning site** | research |
 | 7 | otherwise | `None` — stays plain browser time |
 
 Strong learning beats leisure, so *Unreal Engine 5 gameplay programming
@@ -220,8 +231,9 @@ Seed lists, all user-editable in `config.py`:
 - **Streaming hosts:** `twitch.tv`, `kick.com`, `tv.apple.com`,
   `netflix.com`, `primevideo.com`, `hotstar.com`, `jiocinema.com`,
   `disneyplus.com`, `music.youtube.com`.
-- **Streaming site names in titles:** `1shows`, `twitch`, `kick`, `netflix`,
-  `prime video`, `hotstar`, `jiocinema`, `disney+`. Found during planning:
+- **Streaming site names in titles:** `1shows`, `1tube`, `twitch`, `kick`,
+  `watch live on kick`, `netflix`, `prime video`, `hotstar`, `jiocinema`,
+  `disney+`, `apple tv`. Found during planning:
   the user's `… - 1Shows` rows (about 15 h, e.g. *Game of Thrones (2011-2019)
   - 1Shows*) have **no URL recorded**, so a host rule cannot catch them. A
   title whose last ` - ` segment, after the browser suffix is stripped, is
@@ -239,7 +251,10 @@ Expected results on the user's real titles. These double as test cases:
 | Optimizing the Game Thread \| Unreal Fest 2024 | research, Unreal Engine |
 | Kafka Tutorial for Beginners | research, Programming |
 | OpenAI Dev Day 2026: Everything Announced in 15 Minutes | research, AI tools |
-| The 7 Skills You Need to Build AI Agents | research, AI tools |
+| The 7 Skills You Need to Build AI Agents - YouTube | research, AI tools |
+| Conversational MetaHuman - Case Study | `None` |
+| ChatGPT - Logo | assistant |
+| Watch Severance - Apple TV | leisure |
 | 🔴 LIVE: … Black Myth: Wukong Gameplay \| Epic Boss Fights | leisure |
 | Quarantine Zone (FULL GAME PART 1) | leisure |
 | The Amazing Louvre Museum Abu Dhabi - Full Tour 4K | leisure |
