@@ -125,6 +125,11 @@ def test_the_anchored_prefix_does_not_reach_a_nested_games_folder():
     ("appletv.exe", "Apple TV", "Leisure"),
     ("meldstudio.exe", "Meld Studio", "Recording"),
     ("lockapp.exe", "Lock screen", "System"),
+    ("affinity.exe", "Affinity", "2D / Design"),
+    ("notepad.exe", "Notepad", "Documents"),
+    ("notepad++.exe", "Notepad++", "Coding"),
+    ("partyanimals.exe", "Party Animals", "Leisure"),
+    ("vlc.exe", "VLC", "Leisure"),
 ])
 def test_real_executables_seen_on_this_machine_are_mapped(exe, app, cat):
     a, c, _ = classifier.classify(exe, "x")
