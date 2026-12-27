@@ -137,7 +137,7 @@ def resolve(path, roots=None):
     for r in roots:
         declared, kind = _path_and_kind(r)
         n = _norm(declared)
-        # The separator matters: D:\Scripts must not match the root D:\Script.
+        # The separator matters: D:\Works must not match the root D:\Work.
         if not target.startswith(n + os.sep):
             continue
         if best is None or len(n) > len(best[0]):

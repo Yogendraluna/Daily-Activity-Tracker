@@ -18,7 +18,7 @@ IGNORED_SEGMENTS = {
     "bin", "dist", ".next", ".cache", "logs",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".superpowers",
     "site-packages", ".expo",
-    # Running programs' caches and scratch space (e.g. Expo-Tracker's
+    # Running programs' caches and scratch space (such as a server's
     # database\http_cache), never authored work.
     "cache", "caches", "http_cache", "tmp", "temp",
 }
@@ -29,7 +29,7 @@ IGNORED_SUFFIXES = (
     ".blend1", ".blend2", ".blend3", ".autosave", ".asv",
     ".crdownload", ".part", ".partial", ".swp", ".swo", ".ldb", ".db-journal",
     # The tracker's own database lives inside a watched root (config.DATA_DIR
-    # under D:\Script), so its continuous writes must never count as work.
+    # inside a project folder), so its continuous writes must never count as work.
     ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3",
 )
 
@@ -47,7 +47,7 @@ def _is_log_name(name):
     """True if this file name is a log, whatever its extension.
 
     Running programs inside a root write logs under any extension, as
-    QuantLab's eod_log.txt did. The case-folded stem (name minus its last
+    a trading bot's eod_log.txt would. The case-folded stem (name minus its last
     extension) must be `log` or end in `_log`, `-log` or `.log`; words that
     merely end in "log" (CHANGELOG, blog, catalog) are authored files.
     """
@@ -254,7 +254,7 @@ class Watcher:
 
     def _is_own_output(self, path):
         # The app's own output lives inside a watched root: config.DATA_DIR
-        # sits under D:\Script, and the evening report (data/reports/*.md) and
+        # sits inside a project folder, and the evening report (data/reports/*.md) and
         # backups are written there. Without this skip the tracker would
         # attribute a project to its own report-writing every day. Anything
         # in an ignored folder is likewise never a candidate.

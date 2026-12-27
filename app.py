@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import webbrowser
+from datetime import date
 
 import server
 from applog import get_logger
@@ -16,6 +17,7 @@ from scheduler import Scheduler
 from summarizer import generate_report
 from tracker import Tracker
 import autostart
+import settings
 import watcher
 
 _log = get_logger("app")
@@ -177,6 +179,7 @@ def main():
 
     backup_database()
     init_db()
+    settings.adopt_existing_install(date.today().isoformat())
 
     # Started before the tracker so the first session already has a watcher to
     # ask. Safe when no root is usable: it simply records nothing.

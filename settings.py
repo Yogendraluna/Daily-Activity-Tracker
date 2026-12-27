@@ -256,6 +256,35 @@ def subscribe(key, callback):
     _listeners.setdefault(key, []).append(callback)
 
 
+def _save(changes):
+    """Write already-clean values in one transaction."""
+    with _lock:
+        with database.get_conn() as conn:
+            conn.executemany(
+                "INSERT INTO settings(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [(k, json.dumps(v)) for k, v in changes.items()])
+        if _saved is not None:
+            _saved.update(copy.deepcopy(changes))
+
+
+def adopt_existing_install(today):
+    """Keep an install from before the Settings screen working as it did.
+
+    One with recorded activity but no saved settings gets the hours that used
+    to be built in, AI on, and no setup screen. Returns whether it did so.
+    """
+    with database.get_conn() as conn:
+        used = conn.execute("SELECT 1 FROM activity LIMIT 1").fetchone()
+        saved = conn.execute("SELECT 1 FROM settings LIMIT 1").fetchone()
+    if not used or saved:
+        return False
+    _save({"setup_done": True, "track_from": "10:00", "report_time": "18:30",
+           "ai_enabled": True, "ai_enabled_since": today})
+    _log.info("existing install: kept its previous hours and AI reports")
+    return True
+
+
 def set(key, value):
     """Validate and save. Returns the value as saved; raises SettingError."""
     clean = _CLEAN.get(key)
@@ -266,13 +295,7 @@ def set(key, value):
     with _lock:
         if key == "ai_enabled" and value and not _load().get("ai_enabled"):
             changes["ai_enabled_since"] = date.today().isoformat()
-        with database.get_conn() as conn:
-            conn.executemany(
-                "INSERT INTO settings(key, value) VALUES(?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                [(k, json.dumps(v)) for k, v in changes.items()])
-        if _saved is not None:
-            _saved.update(copy.deepcopy(changes))
+        _save(changes)
     for callback in list(_listeners.get(key, ())):
         try:
             callback(copy.deepcopy(value))
