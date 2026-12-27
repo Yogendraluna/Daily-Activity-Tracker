@@ -91,6 +91,7 @@
             <button class="navitem" data-tab="links" aria-label="Links"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg> <span>Links</span></button>
             <button class="navitem" data-tab="notes" aria-label="Notes"><svg class="ic" aria-hidden="true"><use href="#i-inbox"/></svg> <span>Notes</span></button>
             <button class="navitem" data-tab="plugins" aria-label="Plugins"><svg class="ic" aria-hidden="true"><use href="#i-plug"/></svg> <span>Plugins</span></button>
+            <button class="navitem" data-tab="settings" aria-label="Settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg> <span>Settings</span></button>
             <button class="navitem" data-tab="test" aria-label="Test"><svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg> <span>Test</span></button>
         </nav>
         <!-- Now playing. Hidden until the Windows media session reports a track;
@@ -402,6 +403,10 @@
                 </div>
                 <div id="pluginsView"></div>
             </section>
+
+            <section id="tab-settings" class="tabpane">
+                <div id="settingsView" class="set-view"><div class="empty">Loading…</div></div>
+            </section>
         </div>
     </div>
 </div>
@@ -430,6 +435,7 @@
     </div>
 </div>
 
+<script src="/static/settings.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

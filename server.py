@@ -4,6 +4,7 @@ from datetime import datetime
 
 from flask import Flask, jsonify, make_response, request, render_template
 
+import api_settings
 import autostart
 import database as db
 import llm
@@ -16,6 +17,7 @@ from summarizer import _aggregate, _fmt_dur, _is_work, generate_report, rebuild_
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True  # pick up index.html edits w/o restart
 app.config["MAX_CONTENT_LENGTH"] = 256 * 1024  # reject oversized request bodies
+app.register_blueprint(api_settings.bp)
 
 VALID_STATUS = {"done", "in_progress", "pending"}
 MAX_TEXT = 500

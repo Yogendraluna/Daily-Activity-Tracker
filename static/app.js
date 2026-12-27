@@ -392,6 +392,7 @@ document.querySelectorAll(".navitem").forEach(tab => {
         if (tab.dataset.tab === "plugins") loadPlugins();
         if (tab.dataset.tab === "meetings") loadMeetings();
         if (tab.dataset.tab === "links") loadLinks();
+        if (tab.dataset.tab === "settings") loadSettings();
         ntStopPolling();                       // never poll from another tab
         if (tab.dataset.tab === "notes") { loadNotes(true); ntStartPolling(); }
     });

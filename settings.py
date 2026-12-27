@@ -171,11 +171,10 @@ def _load():
             return {}
         out = {}
         for r in rows:
-            clean = _CLEAN.get(r["key"])
-            if clean is None:
+            if r["key"] not in _CLEAN:
                 continue
             try:
-                out[r["key"]] = clean(json.loads(r["value"]))
+                out[r["key"]] = clean(r["key"], json.loads(r["value"]))
             except ValueError as e:     # bad JSON or SettingError
                 _warn_once(r["key"], "ignoring saved setting %s: %s", r["key"], e)
         _saved = out
@@ -285,12 +284,16 @@ def adopt_existing_install(today):
     return True
 
 
+def clean(key, value):
+    """The value as it would be saved, without saving. Raises SettingError."""
+    if key not in _CLEAN:
+        raise SettingError("Unknown setting.")
+    return _CLEAN[key](value)
+
+
 def set(key, value):
     """Validate and save. Returns the value as saved; raises SettingError."""
-    clean = _CLEAN.get(key)
-    if clean is None:
-        raise SettingError("Unknown setting.")
-    value = clean(value)
+    value = clean(key, value)
     changes = {key: value}
     with _lock:
         if key == "ai_enabled" and value and not _load().get("ai_enabled"):
