@@ -23,4 +23,6 @@ for _name in ("AI_TODO_WORK_START", "AI_TODO_REPORT_TIME", "AI_TODO_IDLE_THRESHO
 @pytest.fixture(autouse=True)
 def _own_database(tmp_path, monkeypatch):
     import database
+    import settings
     monkeypatch.setattr(database, "DB_PATH", tmp_path / "activity.db")
+    settings.reset_cache()

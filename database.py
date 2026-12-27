@@ -122,6 +122,12 @@ def init_db():
                 value TEXT
             );
 
+            /* User settings, values as JSON. See settings.py. */
+            CREATE TABLE IF NOT EXISTS settings (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
             /* Research links. The favicon is stored as bytes rather than as a
                remote URL so the dashboard never phones a third-party server
                while rendering — same reasoning as the cached album art, and it
