@@ -12,7 +12,7 @@ import watcher
 def main():
     backup_database()
     init_db()
-    watcher.start_watching()
+    watcher.follow_settings()
     tracker = Tracker()
     tracker.start()
     server.TRACKER = tracker

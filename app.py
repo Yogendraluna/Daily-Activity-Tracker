@@ -180,7 +180,7 @@ def main():
 
     # Started before the tracker so the first session already has a watcher to
     # ask. Safe when no root is usable: it simply records nothing.
-    watcher.start_watching()
+    watcher.follow_settings()
 
     tracker = Tracker()
     tracker.start()

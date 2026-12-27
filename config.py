@@ -15,34 +15,6 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 # ---------------------------------------------------------------------------
-# Project roots
-#
-# Folders whose SECOND level is a project: <Root>\<Project>\...  The watcher
-# only looks inside these, and a file write anywhere under <Project> is
-# attributed to that project. Anything not listed here is invisible to it.
-#
-# The tool is taken from the focused application, never from the folder name:
-# the third level is sometimes a tool (Blender, Unreal_Engine) but just as
-# often an asset type (FBX, Texture, Render, HDRI, PureRef).
-# ---------------------------------------------------------------------------
-PROJECT_ROOTS = [
-    r"D:\BlenderProjects",
-    r"D:\Script",
-]
-
-# Never watched, even if someone adds them to PROJECT_ROOTS. These are engine
-# installs, marketplace asset libraries, games and the Obsidian vault —
-# watching them would log every shader-cache write and invent a project
-# called "UE_5.6".
-NEVER_WATCH = [
-    r"D:\EpicGame",
-    r"D:\Games",
-    r"D:\GOG",
-    r"D:\D5 WorkSpace",
-    r"D:\Ideogram",
-]
-
-# ---------------------------------------------------------------------------
 # Browser page classification (see research.classify_page)
 #
 # All of these are user-editable; lowercase. Rules apply in this order and the

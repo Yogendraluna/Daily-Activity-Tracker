@@ -1,13 +1,18 @@
 """Map a file path to the project it belongs to.
 
-The convention on disk is <Root>\\<Project>\\<anything>, so the project is the
-first path segment beneath a declared root. Pure functions only — no Windows
-API and no filesystem access except the existence check in active_roots().
+The user lists their project folders in Settings. Each is one of two kinds:
+"children" (every folder directly inside it is a project) or "single" (the
+folder itself is one project). resolve() is pure path arithmetic; the other
+functions look at the disk.
 """
 import os
 from typing import NamedTuple
 
-from config import NEVER_WATCH, PROJECT_ROOTS
+import settings
+from settings import SettingError
+
+# How many project names to show beside a folder.
+MAX_NAMES = 12
 
 
 class ProjectRef(NamedTuple):
@@ -25,30 +30,95 @@ def _norm(p):
     return os.path.normcase(os.path.normpath(os.path.abspath(p)))
 
 
-def active_roots(roots=None):
-    """Declared roots that are usable: not in NEVER_WATCH, and present on disk.
+def _is_under(path, base):
+    """True if normalised `path` is `base` or lies beneath it."""
+    return path == base or path.startswith(base.rstrip(os.sep) + os.sep)
 
-    A root on a disconnected drive is skipped rather than fatal — the tracker
-    has to keep running without it.
+
+def _path_and_kind(root):
+    """A saved root is {"path", "kind"}; a plain string means "children"."""
+    if isinstance(root, str):
+        return root, "children"
+    return root["path"], root["kind"]
+
+
+def active_roots(roots=None):
+    """Paths of the project folders that can be watched now.
+
+    A folder on a disconnected drive is skipped rather than fatal — the tracker
+    has to keep running without it. It stays saved and works again once the
+    drive is back and the app restarts.
     """
-    roots = PROJECT_ROOTS if roots is None else roots
-    banned = {_norm(b) for b in NEVER_WATCH}
+    roots = settings.get("project_roots") if roots is None else roots
+    ignored = [_norm(f) for f in settings.get("ignored_folders")]
     out = []
     for r in roots:
-        n = _norm(r)
-        if n in banned or any(n.startswith(b + os.sep) for b in banned):
+        path, _kind = _path_and_kind(r)
+        n = _norm(path)
+        if any(_is_under(n, b) for b in ignored) or not os.path.isdir(path):
             continue
-        if not os.path.isdir(r):
-            continue
-        out.append(r)
+        out.append(path)
+    return out
+
+
+def validate_root(path):
+    """The cleaned path of a folder the user wants to add, or SettingError.
+
+    Applied when a folder is added, never when saved ones are loaded, so an
+    unplugged drive cannot make a saved folder disappear.
+    """
+    path = (path or "").strip().strip('"')
+    if not (os.path.splitdrive(path)[0] and os.path.isabs(path)):
+        raise SettingError("Enter the full folder path, such as D:\\Projects.")
+    path = os.path.normpath(path)
+    n = _norm(path)
+    if os.path.dirname(n) == n:
+        raise SettingError("Choose a folder, not a whole drive.")
+    for name in ("WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
+                 "APPDATA", "LOCALAPPDATA"):
+        base = os.environ.get(name)
+        if base and _is_under(n, _norm(base)):
+            raise SettingError("That folder belongs to Windows or installed apps. "
+                               "Choose one that holds your own work.")
+    home = os.environ.get("USERPROFILE")
+    if home and _is_under(_norm(home), n):
+        raise SettingError("That folder holds your whole user account. "
+                           "Choose a folder inside it.")
+    if not os.path.isdir(path):
+        raise SettingError("That folder could not be found.")
+    return path
+
+
+def _project_names(path, kind):
+    if kind == "single":
+        return [os.path.basename(path.rstrip("\\/"))]
+    from watcher import IGNORED_SEGMENTS
+    try:
+        with os.scandir(path) as entries:
+            names = [e.name for e in entries if e.is_dir()
+                     and not e.name.startswith((".", "$"))
+                     and e.name.lower() not in IGNORED_SEGMENTS]
+    except OSError:
+        return []
+    return sorted(names, key=str.lower)[:MAX_NAMES]
+
+
+def describe_roots():
+    """The saved folders as the Settings screen shows them."""
+    out = []
+    for r in settings.get("project_roots"):
+        missing = not os.path.isdir(r["path"])
+        out.append({**r, "missing": missing,
+                    "projects": [] if missing else _project_names(r["path"], r["kind"])})
     return out
 
 
 def resolve(path, roots=None):
-    """ProjectRef for a path under a declared root, else None.
+    """ProjectRef for a path inside a project folder, else None.
 
-    Returns None when the path IS a root, when it sits directly inside one
-    (no project folder above it), or when no root matches.
+    Returns None when the path IS a root, when it sits directly inside a
+    "children" root (no project folder above it), or when no root matches.
+    The longest matching root wins.
     """
     if not path:
         return None
@@ -56,27 +126,30 @@ def resolve(path, roots=None):
     # by abspath() below and silently attributed to whatever project that
     # happens to be. Only drive-qualified absolute paths ("D:\...") are accepted;
     # relative ("x.py"), drive-relative ("D:x.py") and rooted-without-drive
-    # ("\x") forms are all rejected.
+    # ("\\x") forms are all rejected.
     if not (os.path.splitdrive(path)[0] and os.path.isabs(path)):
         return None
-    roots = PROJECT_ROOTS if roots is None else roots
+    roots = settings.get("project_roots") if roots is None else roots
     target = _norm(path)
     original = os.path.normpath(os.path.abspath(path))
 
-    best = None                       # (normalised root, declared root)
+    best = None                       # (normalised root, declared path, kind)
     for r in roots:
-        n = _norm(r)
+        declared, kind = _path_and_kind(r)
+        n = _norm(declared)
         # The separator matters: D:\Scripts must not match the root D:\Script.
         if not target.startswith(n + os.sep):
             continue
         if best is None or len(n) > len(best[0]):
-            best = (n, r)
+            best = (n, declared, kind)
     if best is None:
         return None
 
-    rel = original[len(best[0]) + 1:]
-    parts = [p for p in rel.split(os.sep) if p]
+    n, declared, kind = best
+    if kind == "single":
+        return ProjectRef(os.path.basename(os.path.normpath(declared)), declared)
+    parts = [p for p in original[len(n) + 1:].split(os.sep) if p]
     if len(parts) < 2:
         # A file lying loose in the root has no project folder above it.
         return None
-    return ProjectRef(project=parts[0], root=best[1])
+    return ProjectRef(project=parts[0], root=declared)

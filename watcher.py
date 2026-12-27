@@ -90,6 +90,7 @@ import win32con
 import win32file
 
 import config
+import settings
 from applog import get_logger
 
 _log = get_logger("watcher")
@@ -243,21 +244,23 @@ class Watcher:
     def __init__(self, roots=None):
         from projects import active_roots
         self.roots = active_roots(roots)
+        # Folders whose writes are never work: the app's own output (which can
+        # sit inside a project folder) is checked separately in _is_own_output.
+        self._ignored = [_norm(f) for f in settings.get("ignored_folders")]
         self._threads = []
         self._lock = threading.Lock()
         self._last = None               # (ts, path)
         self._recent = {}               # path -> ts, for debouncing
 
-    @staticmethod
-    def _is_own_output(path):
+    def _is_own_output(self, path):
         # The app's own output lives inside a watched root: config.DATA_DIR
         # sits under D:\Script, and the evening report (data/reports/*.md) and
         # backups are written there. Without this skip the tracker would
         # attribute a project to its own report-writing every day. Anything
-        # under NEVER_WATCH is likewise never a candidate.
+        # in an ignored folder is likewise never a candidate.
         target = _norm(path)
-        for base in (config.DATA_DIR, *config.NEVER_WATCH):
-            if _is_under(target, _norm(base)):
+        for base in (_norm(config.DATA_DIR), *self._ignored):
+            if _is_under(target, base):
                 return True
         return False
 
@@ -390,6 +393,27 @@ def start_watching(roots=None):
         return None
     INSTANCE = w
     return w
+
+
+_restart_lock = threading.Lock()
+
+
+def restart(_value=None):
+    """Watch the currently saved folders instead of the previous ones. Returns
+    False if that failed, in which case tracking goes on from window titles."""
+    with _restart_lock:
+        old = INSTANCE
+        started = start_watching()
+        if old is not None:
+            old.stop()
+        return started is not None
+
+
+def follow_settings():
+    """Start watching the saved folders and keep following changes to them."""
+    settings.subscribe("project_roots", restart)
+    settings.subscribe("ignored_folders", restart)
+    return start_watching()
 
 
 def latest_between(start_ts, end_ts):

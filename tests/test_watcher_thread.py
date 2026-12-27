@@ -162,10 +162,12 @@ def test_data_dir_comparison_ignores_case_and_slash_style(root, data_dir):
     assert w.latest_between(0, time.time() + 1) is None
 
 
-def test_a_write_under_never_watch_is_never_recorded(root, tmp_path, monkeypatch):
-    import config
+def test_a_write_in_an_ignored_folder_is_never_recorded(root, tmp_path):
+    import database
+    import settings
     banned = tmp_path / "Banned"
-    monkeypatch.setattr(config, "NEVER_WATCH", [str(banned)])
+    database.init_db()
+    settings.set("ignored_folders", [str(banned)])
     w = watcher.Watcher([root])
     w._record(_touch(str(banned / "Game" / "notes.md")))
     assert w.latest_between(0, time.time() + 1) is None
@@ -450,3 +452,53 @@ def test_a_newer_event_still_replaces_the_slot(root, clock):
     _set_mtime(b, clock.now - 2)
     w._record(b)
     assert w._last == (clock.now - 2, b)
+
+
+# -- following the saved folders ----------------------------------------------
+@pytest.fixture
+def following(tmp_path, monkeypatch):
+    import database
+    import settings
+    monkeypatch.setattr(watcher, "INSTANCE", None)
+    monkeypatch.setattr(settings, "_listeners", {})
+    database.init_db()
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir(), b.mkdir()
+    settings.set("project_roots", [{"path": str(a), "kind": "single"}])
+    watcher.follow_settings()
+    yield a, b, settings
+    if watcher.INSTANCE:
+        watcher.INSTANCE.stop()
+
+
+def test_changing_folders_watches_the_new_one_only(following):
+    a, b, settings = following
+    t0 = time.time() - 0.1
+    (a / "one.txt").write_text("x")
+    assert _settle(watcher, lambda: watcher.latest_between(t0, time.time()))
+    old = watcher.INSTANCE
+    settings.set("project_roots", [{"path": str(b), "kind": "single"}])
+    assert watcher.INSTANCE is not old and old._threads == []
+    (a / "two.txt").write_text("x")
+    time.sleep(0.5)
+    assert watcher.latest_between(t0, time.time()) is None
+    (b / "three.txt").write_text("x")
+    assert _settle(watcher, lambda: watcher.latest_between(t0, time.time()))
+    assert watcher.latest_between(t0, time.time()).endswith("three.txt")
+
+
+def test_restart_failure_leaves_tracking_alive(following, monkeypatch):
+    def boom(self):
+        raise RuntimeError("no threads")
+    monkeypatch.setattr(watcher.Watcher, "start", boom)
+    assert watcher.restart() is False
+    assert watcher.latest_between(0, time.time() + 1) is None
+
+
+def test_a_project_folder_named_like_a_build_folder_still_counts(tmp_path):
+    r = tmp_path / "Build"
+    r.mkdir()
+    w = watcher.Watcher([{"path": str(r), "kind": "single"}])
+    p = _touch(str(r / "plan.docx"))
+    w._record(p)
+    assert w.latest_between(0, time.time() + 1) == p

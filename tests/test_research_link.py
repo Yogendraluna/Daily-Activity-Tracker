@@ -3,7 +3,9 @@ import types
 import pytest
 
 import classifier
+import database
 import research
+import settings
 import tracker
 
 T0 = 1_000_000.0
@@ -27,6 +29,9 @@ class Rig:
 
     def __init__(self, monkeypatch):
         self.rows = []
+        database.init_db()
+        settings.set("project_roots",
+                     [{"path": r"D:\BlenderProjects", "kind": "children"}])
         self.clock = [T0]
         monkeypatch.setattr(tracker, "_time",
                             types.SimpleNamespace(time=lambda: self.clock[0]))

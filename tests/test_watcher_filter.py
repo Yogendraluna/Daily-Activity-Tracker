@@ -86,16 +86,6 @@ def test_a_unity_style_library_folder_is_still_interesting():
     assert watcher.is_interesting(r"D:\BlenderProjects\Beetle Car\Library\ref.png")
 
 
-def test_no_configured_root_is_itself_filtered():
-    """Guard: if a declared root contained an ignored segment, every file
-    beneath it would be silently dropped and the feature would do nothing."""
-    import os
-    import config
-    for root in config.PROJECT_ROOTS:
-        for seg in root.split(os.sep):
-            assert seg.lower() not in watcher.IGNORED_SEGMENTS, root
-
-
 def test_an_obj_asset_folder_is_interesting():
     """In a 3D root "obj" is a file format, not a build directory."""
     assert watcher.is_interesting(r"D:\BlenderProjects\Kailash_3D\obj\Kailash_3D_Face.obj")
