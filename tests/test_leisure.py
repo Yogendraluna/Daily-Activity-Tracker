@@ -105,13 +105,22 @@ def test_a_game_is_absent_from_work_done_but_present_in_the_breakdown():
     assert "Leisure" in notes
 
 
+def _game_folders():
+    import database
+    import settings
+    database.init_db()
+    settings.set("extra_game_folders", ["D:\\Games", "D:\\GOG"])
+
+
 def test_a_path_under_the_anchored_game_library_is_leisure():
+    _game_folders()
     for path in (r"D:\Games\X\launcher.exe", r"d:/gog/Witcher/witcher.exe"):
         _, cat, _ = classifier.classify("unmapped.exe", "G", exe_path=path)
         assert cat == "Leisure", path
 
 
 def test_the_anchored_prefix_does_not_reach_a_nested_games_folder():
+    _game_folders()
     for path in (r"D:\Script\Games\mytool.exe", r"E:\Games\mytool.exe",
                  r"D:\GamesWorkshop\mytool.exe", r"D:\EpicGame\UE_5.4\ue.exe"):
         _, cat, _ = classifier.classify("unmapped.exe", "T", exe_path=path)

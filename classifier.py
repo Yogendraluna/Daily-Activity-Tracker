@@ -82,16 +82,16 @@ AUTHORING_CATEGORIES = frozenset({
 
 BROWSER_EXES = {"chrome.exe", "brave.exe", "msedge.exe", "firefox.exe", "opera.exe"}
 
-from config import EXTRA_LEISURE_EXES
+import settings
 
 # Known games seen on this machine, plus the obvious launchers' own clients.
-# A user-editable list in config.py extends it.
+# The saved `extra_leisure_apps` setting extends it.
 LEISURE_EXES = {
     "cs2.exe", "csgo.exe", "rustclient.exe", "gta5_enhanced.exe", "gta5.exe",
     "b1-win64-shipping.exe", "batmanak.exe", "steam.exe", "steamwebhelper.exe",
     "epicgameslauncher.exe", "galaxyclient.exe", "eadesktop.exe",
     "battle.net.exe", "riotclientservices.exe",
-} | {e.strip().lower() for e in EXTRA_LEISURE_EXES if e and e.strip()}
+}
 
 # Substrings of an executable's full path that mean "installed as a game".
 # Each marker names a specific store or launcher directory. A bare "\games\"
@@ -110,26 +110,27 @@ GAME_LIBRARY_MARKERS = (
     os.sep + "ubisoft" + os.sep,
 )
 
-# Drive-anchored game libraries, compared with str.startswith against the
-# normalised path - NOT substrings. These are specific directories on this
-# machine; a folder merely named "Games" deeper in a project root must not
-# match. Deliberately separate from config.NEVER_WATCH, which also lists
-# D:\EpicGame (UE_5.4, RealityScan, Kitbash, FabLibrary - real engines and
-# asset libraries whose work must stay visible).
-GAME_LIBRARY_PREFIXES = (
-    "d:" + os.sep + "games" + os.sep,
-    "d:" + os.sep + "gog" + os.sep,
-)
+def _in_extra_game_folder(p):
+    """True when the normalised path `p` is inside a folder saved as
+    `extra_game_folders`. Anchored at the start of the path, never a substring:
+    a folder merely named "Games" inside a project must not match."""
+    for folder in settings.get("extra_game_folders"):
+        f = folder.lower().replace("/", os.sep).rstrip(os.sep)
+        if f and p.startswith(f + os.sep):
+            return True
+    return False
 
 
 def _is_leisure(exe_l, exe_path):
     """True when this executable is a game rather than a tool."""
     if exe_l in LEISURE_EXES:
         return True
+    if exe_l in {e.lower() for e in settings.get("extra_leisure_apps")}:
+        return True
     if not exe_path:
         return False
     p = str(exe_path).lower().replace("/", os.sep)
-    if p.startswith(GAME_LIBRARY_PREFIXES):
+    if _in_extra_game_folder(p):
         return True
     return any(m in p for m in GAME_LIBRARY_MARKERS)
 

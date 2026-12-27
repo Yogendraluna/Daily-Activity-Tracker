@@ -7,6 +7,7 @@ from flask import Flask, jsonify, make_response, request, render_template
 import autostart
 import database as db
 import llm
+import settings
 import tracker
 from config import REPORTS_DIR
 from scheduler import upgrade_pending_reports
@@ -126,11 +127,13 @@ def index():
 # ---------------------------------------------------------------------------
 @app.route("/api/status")
 def status():
-    online = llm.is_online()
+    wanted = settings.get("ai_enabled")
+    online = wanted and llm.is_online()
     return jsonify({
         "today": _today(),
         "paused": bool(TRACKER.paused) if TRACKER else False,
         "autostart": autostart.is_enabled(),
+        "ai_wanted": wanted,
         "ai_enabled": online,
         "ai_model": llm.detect_model() if online else None,
         "now": datetime.now().strftime("%H:%M"),

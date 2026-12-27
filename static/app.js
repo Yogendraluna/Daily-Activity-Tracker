@@ -426,7 +426,7 @@ async function loadStatus() {
     const lm = $("#lmStatus");
     if (lm) lm.innerHTML = s.ai_enabled
         ? `<span class="dot on"></span><span class="lm-txt">LM Studio<span class="lm-model">${esc(shortModel)}</span></span>`
-        : `<span class="dot off"></span><span class="lm-txt">LM Studio<span class="lm-model">offline · rule-based</span></span>`;
+        : `<span class="dot off"></span><span class="lm-txt">${s.ai_wanted ? "LM Studio" : "AI reports"}<span class="lm-model">${s.ai_wanted ? "offline · simple reports" : "off"}</span></span>`;
     const pb = $("#pauseBtn");
     pb.innerHTML = s.paused ? icon("play") + "<span>Resume</span>" : icon("pause") + "<span>Pause</span>";
     pb.classList.toggle("active", s.paused);

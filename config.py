@@ -1,6 +1,5 @@
 """Central configuration for the Daily Activity Tracker app."""
 import os
-from datetime import time
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -42,12 +41,6 @@ NEVER_WATCH = [
     r"D:\D5 WorkSpace",
     r"D:\Ideogram",
 ]
-
-# Extra executables to treat as leisure, beyond the built-in list and the
-# game-library detection. Lowercase exe names, e.g. "someindiegame.exe".
-# Consulted only for executables that are NOT already in classifier.APP_MAP.
-# Changes take effect on the next app start.
-EXTRA_LEISURE_EXES = []
 
 # ---------------------------------------------------------------------------
 # Browser page classification (see research.classify_page)
@@ -124,21 +117,8 @@ STREAMING_TITLE_SITES = [
 # ---------------------------------------------------------------------------
 # Work hours / behaviour
 #
-# All four values can be overridden with environment variables (handy for
-# testing — e.g. set AI_TODO_WORK_START=00:00 to track any time of day, or
-# AI_TODO_REPORT_TIME to a minute from now to see the auto-report fire).
+# The start time, report time and idle limit are user settings: see settings.py.
 # ---------------------------------------------------------------------------
-def _env_time(name, default):
-    raw = os.environ.get(name, "").strip()
-    if raw:
-        try:
-            h, m = raw.split(":")
-            return time(int(h), int(m))
-        except ValueError:
-            print(f"[config] bad {name}={raw!r}, using default {default}")
-    return default
-
-
 def _env_int(name, default):
     try:
         return int(os.environ.get(name, "").strip() or default)
@@ -146,19 +126,8 @@ def _env_int(name, default):
         return default
 
 
-# Tracking starts at this time. There is intentionally NO hard end time:
-# evening / after-hours work keeps getting logged. The daily report is still
-# generated at REPORT_TIME (6:30 PM) but can be regenerated later to include
-# after-hours activity.
-WORK_START = _env_time("AI_TODO_WORK_START", time(10, 0))    # 10:00 AM
-REPORT_TIME = _env_time("AI_TODO_REPORT_TIME", time(18, 30))  # 6:30 PM -> auto report
-
 # How often the tracker samples the foreground window (seconds).
 POLL_INTERVAL = _env_int("AI_TODO_POLL_INTERVAL", 5)
-
-# If no keyboard / mouse input for this many seconds, we treat the user as
-# idle (lunch / breaks) and do NOT attribute that time to any app.
-IDLE_THRESHOLD = _env_int("AI_TODO_IDLE_THRESHOLD", 180)      # 3 minutes
 
 # A single continuous break is only counted up to this cap. Beyond it the user
 # is considered "away" (stepped out / left the PC on overnight) and no further
@@ -194,10 +163,7 @@ DASHBOARD_URL = f"http://{HOST}:{PORT}"
 # ---------------------------------------------------------------------------
 # AI summary — local LM Studio (OpenAI-compatible) server
 # ---------------------------------------------------------------------------
-# LM Studio: Developer tab -> Start Server. Default local address below.
-LM_STUDIO_URL = os.environ.get("LM_STUDIO_URL", "http://localhost:1234/v1").rstrip("/")
-# Leave blank to auto-detect whichever model is currently loaded in LM Studio.
-LM_STUDIO_MODEL = os.environ.get("LM_STUDIO_MODEL", "").strip()
+# The address and model are user settings: see settings.py.
 # Used only if auto-detect fails (e.g. server up but nothing loaded yet).
 LM_STUDIO_FALLBACK_MODEL = os.environ.get(
     "LM_STUDIO_FALLBACK_MODEL", "google/gemma-4-e4b"

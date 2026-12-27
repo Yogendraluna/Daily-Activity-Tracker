@@ -11,10 +11,9 @@ import urllib.request
 
 from config import (
     LM_STUDIO_FALLBACK_MODEL,
-    LM_STUDIO_MODEL,
     LM_STUDIO_TIMEOUT,
-    LM_STUDIO_URL,
 )
+import settings
 
 ENGINE_PREFIX = "lmstudio:"
 
@@ -24,27 +23,30 @@ ENGINE_PREFIX = "lmstudio:"
 # LM Studio's Just-In-Time loading the model stays unloaded until an actual
 # report request arrives.
 _CACHE_TTL = 15.0
-_models_cache = {"ts": 0.0, "ids": None}
+_models_cache = {"ts": 0.0, "ids": None, "url": None}
 
 
-def _get(path, timeout=4):
-    req = urllib.request.Request(LM_STUDIO_URL + path, method="GET")
+def _get(path, timeout=4, url=None):
+    req = urllib.request.Request((url or settings.get("ai_url")) + path, method="GET")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
 def _loaded_ids(force=False):
     now = _time.time()
-    if (not force and _models_cache["ids"] is not None
+    url = settings.get("ai_url")
+    if (not force and _models_cache["url"] == url
+            and _models_cache["ids"] is not None
             and now - _models_cache["ts"] < _CACHE_TTL):
         return _models_cache["ids"]
     try:
-        data = _get("/models", timeout=3)
+        data = _get("/models", timeout=3, url=url)
         ids = [m.get("id", "") for m in (data.get("data") or []) if m.get("id")]
     except Exception:
         ids = []
     _models_cache["ids"] = ids
     _models_cache["ts"] = now
+    _models_cache["url"] = url
     return ids
 
 
@@ -60,12 +62,34 @@ def is_online():
     return bool(_chat_ids(_loaded_ids()))
 
 
+def test_connection(url=None):
+    """Ask the server which models it has, for the Settings screen's Test
+    button. Never raises; `message` is written for the user."""
+    url = url or settings.get("ai_url")
+    try:
+        data = _get("/models", timeout=4, url=url)
+        models = _chat_ids([m["id"] for m in data["data"] if m.get("id")])
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return {"ok": False, "models": [],
+                "message": f"Something answered at {url}, but it is not an AI server."}
+    except Exception:
+        return {"ok": False, "models": [],
+                "message": f"Nothing answered at {url}. Check that LM Studio is "
+                           "open and its server is started."}
+    if not models:
+        return {"ok": False, "models": [],
+                "message": "The server answered, but it has no chat model. "
+                           "Download one in LM Studio first."}
+    return {"ok": True, "models": models, "message": "Connected."}
+
+
 def detect_model():
-    """Which model to send: env override, else the available chat model that
+    """Which model to send: the one chosen in Settings, else the available chat model that
     best matches the configured Gemma name, else the first chat model, else the
     fallback name (which JIT loading will pull in on the request)."""
-    if LM_STUDIO_MODEL:
-        return LM_STUDIO_MODEL
+    chosen = settings.get("ai_model")
+    if chosen:
+        return chosen
     chat = _chat_ids(_loaded_ids())
     if chat:
         fb = LM_STUDIO_FALLBACK_MODEL.lower()
@@ -94,7 +118,7 @@ def chat(prompt, system=None, temperature=0.4, max_tokens=1500):
     }).encode("utf-8")
 
     req = urllib.request.Request(
-        LM_STUDIO_URL + "/chat/completions",
+        settings.get("ai_url") + "/chat/completions",
         data=body,
         headers={"Content-Type": "application/json"},
         method="POST",

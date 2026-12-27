@@ -1,5 +1,5 @@
-"""Build the end-of-day report. Uses Claude when ANTHROPIC_API_KEY is set,
-otherwise falls back to a clean rule-based markdown summary."""
+"""Build the end-of-day report. Uses the local AI model when AI is switched on
+and reachable, otherwise a clean rule-based markdown summary."""
 import re
 import time
 from collections import defaultdict
@@ -8,6 +8,7 @@ from datetime import datetime
 from config import IDLE_BREAK_CAP, REPORTS_DIR
 from database import get_activity, get_todos, save_report
 import llm
+import settings
 import tracker
 
 
@@ -342,7 +343,8 @@ def generate_report(day=None, ai_only=False, prefer_ai=True):
 
     context, agg, todos = _build_context(day)
 
-    ai = _ai_tasks(day, context) if prefer_ai else None
+    ai = (_ai_tasks(day, context)
+          if prefer_ai and settings.get("ai_enabled") else None)
     if ai:
         tasks, notes, model = ai
         engine = f"{llm.ENGINE_PREFIX}{model}"

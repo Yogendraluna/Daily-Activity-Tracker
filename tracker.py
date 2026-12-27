@@ -24,13 +24,14 @@ import win32process
 
 from applog import get_logger
 from config import (CARRY_EXPIRY, HEARTBEAT_INTERVAL, IDLE_BREAK_CAP,
-                    IDLE_THRESHOLD, POLL_INTERVAL, RESEARCH_CHAIN_BREAK, RESEARCH_LINK_WINDOW,
-                    TRACKER_STALL_AFTER, WORK_START)
+                    POLL_INTERVAL, RESEARCH_CHAIN_BREAK, RESEARCH_LINK_WINDOW,
+                    TRACKER_STALL_AFTER)
 from classifier import classify, BROWSER_EXES, AUTHORING_CATEGORIES
 from database import add_activity
 import browser_url
 import projects
 import research
+import settings
 import watcher
 
 _log = get_logger()
@@ -404,8 +405,9 @@ class Tracker(threading.Thread):
 
     # -- main loop ----------------------------------------------------------
     def run(self):
-        _log.info("tracker started (poll=%ss, idle=%ss, work start %s)",
-                  POLL_INTERVAL, IDLE_THRESHOLD, WORK_START.strftime("%H:%M"))
+        _log.info("tracker started (poll=%ss, idle=%ss, tracking from %s)",
+                  POLL_INTERVAL, settings.idle_seconds(),
+                  settings.get("track_from") or "midnight (all day)")
         self._hook = ForegroundHook(self._on_foreground)
         self._hook.start()
         self._watchdog = _Watchdog(self)
@@ -460,8 +462,10 @@ class Tracker(threading.Thread):
             self._flush()
             return
 
-        # Only track from WORK_START onward (no hard end — evening work counts).
-        if not self.ignore_hours and now.time() < WORK_START:
+        # Only track from the start time onward (no hard end — evening work
+        # counts). None means all day.
+        start = settings.track_from()
+        if not self.ignore_hours and start is not None and now.time() < start:
             self._flush()
             return
 
@@ -473,7 +477,7 @@ class Tracker(threading.Thread):
             return
 
         # Idle => record a *capped* break; beyond the cap the user is "away".
-        if _idle_seconds() >= IDLE_THRESHOLD:
+        if _idle_seconds() >= settings.idle_seconds():
             if self._cur and not self._cur["is_idle"]:
                 self._flush()
             if self._dormant:
