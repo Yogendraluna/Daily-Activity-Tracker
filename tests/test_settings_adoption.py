@@ -80,3 +80,13 @@ def test_import_refuses_a_missing_database(tmp_path):
                         "--track-from", "08:00", "--report-time", "17:00"],
                        capture_output=True, text=True, cwd=str(REPO))
     assert r.returncode != 0 and not missing.exists()
+
+
+def test_a_new_install_keeps_its_defaults_on_the_second_launch():
+    database.init_db()
+    settings.adopt_existing_install("2026-12-27")            # first launch
+    _with_activity()                                         # a day of use
+    assert settings.adopt_existing_install("2026-12-28") is False
+    assert settings.get("track_from") == "09:00"
+    assert settings.get("ai_enabled") is False
+    assert settings.get("setup_done") is False

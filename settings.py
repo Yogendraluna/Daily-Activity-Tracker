@@ -276,7 +276,12 @@ def adopt_existing_install(today):
     with database.get_conn() as conn:
         used = conn.execute("SELECT 1 FROM activity LIMIT 1").fetchone()
         saved = conn.execute("SELECT 1 FROM settings LIMIT 1").fetchone()
-    if not used or saved:
+    if saved:
+        return False
+    if not used:
+        # Mark a new install, or its first day of use would make it look like
+        # an old one at the next launch.
+        _save({"setup_done": False})
         return False
     _save({"setup_done": True, "track_from": "10:00", "report_time": "18:30",
            "ai_enabled": True, "ai_enabled_since": today})

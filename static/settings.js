@@ -32,13 +32,15 @@ function setMsg(id, text, kind = "") {
 }
 
 // ---- project folders ---------------------------------------------------------
-// Also used by the setup screen. `onChange(roots)` saves the list and resolves
-// to the folders as described by the server, or throws an Error to show.
+// Also used by the setup screen. `onChange(edit)` applies `edit`, a function from
+// the saved list to the new one, and resolves to the folders as described by the
+// server, or throws an Error to show. An edit rather than a list, because the
+// list on screen can be out of date by the time it is used.
 function renderFolderEditor(el, roots, onChange) {
     const kinds = [["children", "Each folder inside is a project"],
                    ["single", "This folder is one project"]];
     const found = (r) => {
-        if (r.missing) return `<span class="set-warn">This folder can't be found right now. It will work again when its drive is connected and the app restarts.</span>`;
+        if (r.missing) return `<span class="set-warn">This folder can't be found right now. It will work again when its drive is connected.</span>`;
         if (r.kind === "single") return "Project: " + esc(r.projects[0]);
         if (!r.projects.length) return "No project folders inside yet.";
         return "Projects: " + r.projects.map(esc).join(", ");
@@ -69,46 +71,46 @@ function renderFolderEditor(el, roots, onChange) {
         const m = el.querySelector("[data-msg]");
         m.textContent = text; m.className = "set-msg" + (kind ? " " + kind : "");
     };
-    const plain = () => roots.map(({ path, kind }) => ({ path, kind }));
-    const apply = async (next, focus) => {
+    const lock = (on) => el.querySelectorAll("button, input, select").forEach(c => { c.disabled = on; });
+    const apply = async (edit, focus) => {
+        lock(true);
         try {
-            const saved = await onChange(next);
+            const saved = await onChange(edit);
             renderFolderEditor(el, saved, onChange);
             (el.querySelector(focus) || el.querySelector("[data-browse]")).focus();
-            return true;
         } catch (e) {
+            lock(false);
             el.querySelectorAll("[data-kind]").forEach(s => { s.value = roots[+s.dataset.kind].kind; });
             say(e.message, "err");
-            return false;
         }
     };
-    const add = (path) => apply([...plain(), { path, kind: "children" }],
+    const add = (path) => apply(list => [...list, { path, kind: "children" }],
                                 `[data-kind="${roots.length}"]`);
 
     el.querySelectorAll("[data-kind]").forEach(s => s.addEventListener("change", () => {
-        const next = plain();
-        next[+s.dataset.kind].kind = s.value;
-        apply(next, `[data-kind="${s.dataset.kind}"]`);
+        const { path } = roots[+s.dataset.kind], kind = s.value;
+        apply(list => list.map(r => r.path === path ? { path, kind } : r),
+              `[data-kind="${s.dataset.kind}"]`);
     }));
-    el.querySelectorAll("[data-remove]").forEach(b => b.addEventListener("click", () =>
-        apply(plain().filter((_, i) => i !== +b.dataset.remove), "[data-browse]")));
+    el.querySelectorAll("[data-remove]").forEach(b => b.addEventListener("click", () => {
+        const { path } = roots[+b.dataset.remove];
+        apply(list => list.filter(r => r.path !== path), "[data-browse]");
+    }));
     el.querySelector("[data-paste]").addEventListener("submit", (e) => {
         e.preventDefault();
         const path = e.target.querySelector("input").value.trim();
         if (path) add(path);
     });
-    el.querySelector("[data-browse]").addEventListener("click", async (e) => {
-        const btn = e.currentTarget;
-        btn.disabled = true;
+    el.querySelector("[data-browse]").addEventListener("click", async () => {
+        lock(true);
         say("Choose a folder in the window that opened.");
         try {
             const { path } = await setRequest("/pick-folder", {});
             say("");
-            if (path) await add(path);
+            if (path) await add(path); else lock(false);
         } catch (err) {
+            lock(false);
             say(err.message, "err");
-        } finally {
-            btn.disabled = false;
         }
     });
 }
@@ -306,6 +308,11 @@ async function loadSettings() {
         loadStatus();
     });
 
-    renderFolderEditor($("#setFolders"), setData.roots, async (roots) =>
-        (await saveSetting("project_roots", roots)).roots);
+    const box = $("#setFolders");
+    renderFolderEditor(box, setData.roots, async (edit) => {
+        const { values } = await setRequest("");
+        const { roots } = await saveSetting("project_roots", edit(values.project_roots));
+        if (!box.isConnected) loadSettings();   // redrawn while the folder window was open
+        return roots;
+    });
 }

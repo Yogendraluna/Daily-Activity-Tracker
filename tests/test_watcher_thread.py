@@ -502,3 +502,56 @@ def test_a_project_folder_named_like_a_build_folder_still_counts(tmp_path):
     p = _touch(str(r / "plan.docx"))
     w._record(p)
     assert w.latest_between(0, time.time() + 1) == p
+
+
+def _seen(folder, name):
+    t0 = time.time() - 0.1
+    (folder / name).write_text("x")
+    return _settle(watcher, lambda: (watcher.latest_between(t0, time.time()) or "")
+                   .endswith(name))
+
+
+def test_a_folder_that_appears_later_is_picked_up(following, tmp_path):
+    a, _b, settings = following
+    late = tmp_path / "Late"
+    settings.set("project_roots", [{"path": str(a), "kind": "single"},
+                                   {"path": str(late), "kind": "single"}])
+    healthy = watcher.INSTANCE._threads[0]
+    late.mkdir()
+    watcher.check()
+    assert _seen(late, "new.txt")
+    assert healthy.is_alive() and healthy in watcher.INSTANCE._threads
+    before = list(watcher.INSTANCE._threads)
+    watcher.check()
+    assert watcher.INSTANCE._threads == before
+
+
+def test_a_watch_that_ended_is_started_again(following):
+    a, _b, _settings = following
+    watcher.INSTANCE._threads[0].stop()                      # as an unplugged drive does
+    watcher.check()
+    assert len(watcher.INSTANCE._threads) == 1
+    assert _seen(a, "back.txt")
+
+
+def test_a_watcher_that_failed_to_start_is_tried_again(following, monkeypatch):
+    a, _b, _settings = following
+    watcher.INSTANCE.stop()
+    monkeypatch.setattr(watcher, "INSTANCE", None)
+    watcher.check()
+    assert _seen(a, "again.txt")
+
+
+def test_the_scheduler_checks_the_folders_even_if_other_work_fails(monkeypatch):
+    import scheduler
+    s = scheduler.Scheduler()
+    checked = []
+    monkeypatch.setattr(scheduler.watcher, "check", lambda: checked.append(1))
+    monkeypatch.setattr(s, "_maybe_carry_over", lambda: None)
+
+    def fail():
+        s._stop.set()
+        raise RuntimeError("report failed")
+    monkeypatch.setattr(s, "_maybe_report", fail)
+    s.run()
+    assert checked == [1]

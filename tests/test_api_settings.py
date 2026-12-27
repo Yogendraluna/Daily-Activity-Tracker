@@ -21,6 +21,7 @@ def client(monkeypatch):
 def outside_appdata(monkeypatch):
     monkeypatch.delenv("LOCALAPPDATA")
     monkeypatch.delenv("APPDATA")
+    monkeypatch.setenv("USERPROFILE", r"C:\Users\nobody")
 
 
 def _save(client, key, value, **kw):

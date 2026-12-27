@@ -82,6 +82,7 @@ def is_interesting(path):
 
 
 import ctypes
+import logging
 import threading
 import time as _time
 from ctypes import wintypes
@@ -153,10 +154,12 @@ class _RootThread(threading.Thread):
     is_alive()/join().
     """
 
-    def __init__(self, root, on_write):
+    def __init__(self, root, on_write, retry=False):
         super().__init__(daemon=True, name=f"watch:{os.path.basename(root)}")
         self.root = root
         self._on_write = on_write
+        self._retry = retry                 # opening it has failed before
+        self.failed = False                 # the folder could not be opened
         self._dir_handle = None
         self._dir_lock = threading.Lock()   # guards _dir_handle
         self._stop_requested = threading.Event()
@@ -175,7 +178,10 @@ class _RootThread(threading.Thread):
             with self._dir_lock:
                 self._dir_handle = handle
         except Exception as e:
-            _log.warning("cannot watch %s: %s", self.root, e)
+            # check() tries again every 30 s; one warning is enough.
+            _log.log(logging.DEBUG if self._retry else logging.WARNING,
+                     "cannot watch %s: %s", self.root, e)
+            self.failed = True
             self.ready.set()            # never leave a waiter blocked on a dead root
             return
 
@@ -189,7 +195,7 @@ class _RootThread(threading.Thread):
                 except Exception as e:
                     # Raised when stop() cancels the pending read (expected),
                     # and on genuine errors (worth a log line: this root is
-                    # now unwatched until the app restarts).
+                    # now unwatched until check() can open it again).
                     if not self._stop_requested.is_set():
                         _log.warning("watch on %s ended: %s", self.root, e)
                     break
@@ -335,19 +341,36 @@ class Watcher:
                 self._last = (now, path)
 
     def start(self):
-        for r in self.roots:
-            t = _RootThread(r, self._record)
+        self._open(self.roots)
+        return self
+
+    def _open(self, roots, failed=()):
+        new = []
+        for r in roots:
+            t = _RootThread(r, self._record, retry=r in failed)
             t.start()
             self._threads.append(t)
+            new.append(t)
         # Return only once every watch is live, so a caller (or a test) that
         # writes a file right after start() cannot beat the watch and lose the
         # event for good. Bounded and non-fatal: a slow root must never keep the
         # app from starting.
         deadline = _time.monotonic() + READY_TIMEOUT
-        for t in self._threads:
+        for t in new:
             if not t.ready.wait(max(0.0, deadline - _time.monotonic())):
                 _log.warning("watch on %s not ready after %.1fs", t.root, READY_TIMEOUT)
-        return self
+
+    def recheck(self):
+        """Watch any project folder that is available but not being watched,
+        such as one on a drive connected after the app started. Folders that
+        are being watched are left alone."""
+        from projects import active_roots
+        alive = [t for t in self._threads if t.is_alive()]
+        never_opened = {t.root for t in self._threads if t not in alive and t.failed}
+        self._threads = alive
+        watched = {t.root for t in alive}
+        self.roots = active_roots()
+        self._open([r for r in self.roots if r not in watched], never_opened)
 
     def stop(self):
         threads, self._threads = self._threads, []
@@ -407,6 +430,19 @@ def restart(_value=None):
         if old is not None:
             old.stop()
         return started is not None
+
+
+def check():
+    """Called every 30 seconds by the scheduler: see Watcher.recheck. Never
+    raises."""
+    with _restart_lock:
+        try:
+            if INSTANCE is None:
+                start_watching()
+            else:
+                INSTANCE.recheck()
+        except Exception:
+            _log.exception("could not check the watched folders")
 
 
 def follow_settings():

@@ -46,8 +46,8 @@ def active_roots(roots=None):
     """Paths of the project folders that can be watched now.
 
     A folder on a disconnected drive is skipped rather than fatal — the tracker
-    has to keep running without it. It stays saved and works again once the
-    drive is back and the app restarts.
+    has to keep running without it. It stays saved, and
+    watcher.check() picks it up once the drive is back.
     """
     roots = settings.get("project_roots") if roots is None else roots
     ignored = [_norm(f) for f in settings.get("ignored_folders")]
@@ -74,13 +74,16 @@ def validate_root(path):
     n = _norm(path)
     if os.path.dirname(n) == n:
         raise SettingError("Choose a folder, not a whole drive.")
-    for name in ("WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
-                 "APPDATA", "LOCALAPPDATA"):
-        base = os.environ.get(name)
+    home = os.environ.get("USERPROFILE")
+    system = [os.environ.get(name) for name in (
+        "WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
+        "ProgramData", "APPDATA", "LOCALAPPDATA")]
+    if home:
+        system.append(os.path.join(home, "AppData"))
+    for base in system:
         if base and _is_under(n, _norm(base)):
             raise SettingError("That folder belongs to Windows or installed apps. "
                                "Choose one that holds your own work.")
-    home = os.environ.get("USERPROFILE")
     if home and _is_under(_norm(home), n):
         raise SettingError("That folder holds your whole user account. "
                            "Choose a folder inside it.")

@@ -8,6 +8,7 @@ from datetime import datetime
 
 import llm
 import settings
+import watcher
 from database import (
     carry_over_todos,
     get_non_ai_report_days,
@@ -50,6 +51,7 @@ class Scheduler(threading.Thread):
         # Do carry-over immediately on startup for the current day.
         self._maybe_carry_over()
         while not self._stop.is_set():
+            watcher.check()             # first: a report below can take minutes
             try:
                 self._maybe_carry_over()
                 self._maybe_report()

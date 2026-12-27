@@ -131,6 +131,7 @@ def outside_appdata(monkeypatch):
     """tmp_path sits inside AppData, which is refused; lift just that rule."""
     monkeypatch.delenv("LOCALAPPDATA")
     monkeypatch.delenv("APPDATA")
+    monkeypatch.setenv("USERPROFILE", r"C:\Users\nobody")
 
 
 def _refused():
@@ -139,7 +140,9 @@ def _refused():
            e["USERPROFILE"], os.path.dirname(e["USERPROFILE"])]
     for name in ("WINDIR", "ProgramFiles", "ProgramFiles(x86)", "APPDATA", "LOCALAPPDATA"):
         out.append(e[name])
-    out += [os.path.join(e["WINDIR"], "System32"),
+    out += [os.path.join(e["USERPROFILE"], "AppData"),
+            os.path.join(e["USERPROFILE"], "AppData", "LocalLow"), e["ProgramData"],
+            os.path.join(e["WINDIR"], "System32"),
             os.path.join(e["ProgramFiles"], "Common Files"),
             os.path.join(e["LOCALAPPDATA"], "Temp")]
     return out
