@@ -6,11 +6,13 @@ import server
 from database import backup_database, init_db
 from scheduler import Scheduler
 from tracker import Tracker
+import watcher
 
 
 def main():
     backup_database()
     init_db()
+    watcher.start_watching()
     tracker = Tracker()
     tracker.start()
     server.TRACKER = tracker

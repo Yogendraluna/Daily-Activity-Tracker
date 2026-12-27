@@ -7,7 +7,8 @@ from pathlib import Path
 # Paths
 # ---------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+# AI_TODO_DATA_DIR points a second copy (a preview, or the tests) at its own data.
+DATA_DIR = Path(os.environ.get("AI_TODO_DATA_DIR", "").strip() or BASE_DIR / "data")
 REPORTS_DIR = DATA_DIR / "reports"
 DB_PATH = DATA_DIR / "activity.db"
 
@@ -187,7 +188,7 @@ HEARTBEAT_INTERVAL = _env_int("AI_TODO_HEARTBEAT", 900)      # 15 minutes
 # Dashboard server
 # ---------------------------------------------------------------------------
 HOST = "127.0.0.1"
-PORT = 8765
+PORT = _env_int("AI_TODO_PORT", 8765)
 DASHBOARD_URL = f"http://{HOST}:{PORT}"
 
 # ---------------------------------------------------------------------------
