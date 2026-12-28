@@ -54,9 +54,9 @@ function rvMarker(b) {
 function rvRow(b, key, sub) {
     const more = sub ? b.title : b.apps.length > 1 ? "with " + b.apps.slice(1).join(", ") : "";
     const name = b.is_idle ? "Away" : b.app;
-    const kind = b.is_idle ? "Break" : b.category || "Other";
+    const kind = b.is_idle ? rvAway(b) : b.category || "Other";
     const what = b.project ? `${esc(b.project)}<span class="rv-more">${esc(kind)}${b.is_work || b.is_idle ? "" : " · not work"}</span>`
-        : b.is_idle ? "Break"
+        : b.is_idle ? esc(kind)
         : `<span class="none">No project</span><span class="rv-more">${esc(kind)}${b.is_work ? "" : " · not work"}</span>`;
     const open = !sub && rvIsOpen(b);
     return `
@@ -74,6 +74,8 @@ function rvRow(b, key, sub) {
         ${open ? b.items.map((it, i) => rvRow(it, `${key}.${i}`, true)).join("") : ""}`;
 }
 
+// Time away has the category "Idle" until the user gives it another one.
+const rvAway = (b) => b.category === "Idle" ? "Break" : b.category;
 const rvIsOpen = (b) => b.entries > 1 && rvOpen.has(b.ids[0]);
 
 // "3" is a block, "3.1" an entry in it, "q.1" a quick switch.
@@ -94,7 +96,7 @@ function rvRender() {
         <div class="rv-head">
             <h2>${esc(title)}</h2>
             <span class="rv-nav"><button class="btn small" type="button" id="rvPrev" aria-label="Previous day">${icon("chevL", "ic-sm")}</button>
-            <input id="rvDate" class="set-input" type="date" aria-label="Day" max="${today}" value="${d.day}">
+            <input id="rvDate" class="set-input" type="date" aria-label="Day" min="1990-01-01" max="${today}" value="${d.day}">
             <button class="btn small" type="button" id="rvNext" aria-label="Next day" ${d.day >= today ? "disabled" : ""}>${icon("chevR", "ic-sm")}</button></span>
             ${some ? `<label class="set-radio"><input id="rvDone" type="checkbox" ${d.reviewed ? "checked" : ""}> Mark day as reviewed</label>` : ""}
         </div>
@@ -116,8 +118,26 @@ function rvRender() {
         </div>`}`;
 }
 
+let rvTyping = false;
+async function rvPick(refocus) {
+    const box = $("#rvDate");
+    rvTyping = false;
+    if (!box || !box.value || box.value === rvData.day) return;
+    if (!box.checkValidity()) { box.value = rvData.day; return; }
+    await loadReview(box.value);
+    if (refocus && $("#rvDate")) $("#rvDate").focus();
+}
+$("#reviewView").addEventListener("keydown", (e) => {
+    if (e.target.id !== "rvDate") return;
+    if (e.key === "Enter") rvPick(true);
+    else if (e.key !== "Tab") rvTyping = true;
+});
+$("#reviewView").addEventListener("pointerdown", (e) => { if (e.target.id === "rvDate") rvTyping = false; });
+$("#reviewView").addEventListener("focusout", (e) => { if (e.target.id === "rvDate" && rvTyping) rvPick(); });
+
 $("#reviewView").addEventListener("change", async (e) => {
-    if (e.target.id === "rvDate" && e.target.value) loadReview(e.target.value);
+    // While a date is typed, every key can give a valid but unfinished date.
+    if (e.target.id === "rvDate" && !rvTyping) rvPick();
     if (e.target.id === "rvDone") {
         const box = e.target, day = rvData.day;
         try {
@@ -132,7 +152,7 @@ $("#reviewView").addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.id === "rvPrev" || b.id === "rvNext") {
-        await loadReview(rvShift(rvData.day, b.id === "rvPrev" ? -1 : 1));
+        await loadReview(rvShift($("#rvDate").value || rvData.day, b.id === "rvPrev" ? -1 : 1));
         const again = document.getElementById(b.id);
         if (again) (again.disabled ? $("#rvPrev") : again).focus();
         return;
@@ -157,7 +177,9 @@ $("#reviewView").addEventListener("click", async (e) => {
         const ids = rvIds(block);
         try {
             rvShow(await request(`/api/review/${rvData.day}/reset`, { ids }));
-            toast("Back to the original.");
+            const now = rvData.blocks.concat(rvData.quick.items).find(x => rvIds(x).includes(ids[0]));
+            toast(now && now.origin === "rule" ? "Your correction was removed. A rule still sets this."
+                                               : "Back to the original.");
             rvFocus(ids);
         } catch (err) { b.disabled = false; toast(err.message); }
     } else if ("edit" in b.dataset) openEdit(block);
@@ -204,7 +226,7 @@ function openEdit(b) {
                 <input id="rvProject" class="set-input" list="rvProjects" maxlength="80" autocomplete="off" placeholder="No project" value="${esc(b.project)}">
                 <button id="rvNone" class="btn small" type="button" aria-pressed="false">No project</button></div></div>
             <div class="set-row"><label class="set-label" for="rvCat">Category</label><div class="set-ctl">
-                <input id="rvCat" class="set-input" list="rvCats" maxlength="80" autocomplete="off" value="${esc(b.is_idle ? "" : b.category)}" ${b.is_idle ? 'placeholder="Break"' : ""}></div></div>
+                <input id="rvCat" class="set-input" list="rvCats" maxlength="80" autocomplete="off" value="${esc(b.is_idle && b.category === "Idle" ? "" : b.category)}" ${b.is_idle ? 'placeholder="Break"' : ""}></div></div>
             <div class="set-row"><label class="set-label" for="rvWork">Counts as work</label><div class="set-ctl">
                 <input id="rvWork" class="set-switch" type="checkbox" role="switch" ${b.is_work ? "checked" : ""}>
                 ${b.is_idle ? `<span class="set-hint">Turn on for a meeting or call away from the PC. It then counts as active time.</span>` : ""}</div></div>
@@ -380,6 +402,8 @@ function removeRule(rule) {
         try {
             drawRules((await request(`/api/rules/${rule.id}/remove`, { mode: b.dataset.mode })).rules);
             rvBox.close();
+            const next = $("#setRules button") || $("#setRules");
+            next.focus();
             toast(b.dataset.mode === "stop" ? "Rule stopped from today." : "Rule undone everywhere.");
         } catch (e) { rvBusy(false); setMsg("rvMsg", e.message, "err"); }
     });
@@ -428,6 +452,8 @@ function editRule(rule) {
         try {
             drawRules((await request(`/api/rules/${rule.id}`, { conditions: readConditions(), changes })).rules);
             rvBox.close();
+            const first = $("#setRules button");       // the edited rule is now the newest
+            if (first) first.focus();
             toast("Rule saved.");
         } catch (err) { rvBusy(false); setMsg("rvMsg", err.message, "err"); }
     };

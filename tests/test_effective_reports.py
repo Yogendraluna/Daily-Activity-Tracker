@@ -131,3 +131,32 @@ def test_a_correction_made_while_the_ai_is_writing_is_noticed(day, client, monke
     monkeypatch.setattr(llm, "chat", slow)
     summarizer.generate_report(DAY)
     assert client.get("/api/report/" + DAY).get_json()["changed_since_report"] is True
+
+
+@pytest.mark.parametrize("source,category", [("path", "Documents"), ("carry", "Documents"),
+                                             (None, "Coding")])
+def test_a_project_survives_changing_the_category_to_research(source, category):
+    database.add_activity(DAY, "Word", "Plan", category, "Client A", 3000, 3600, 0, source=source)
+    entry = [r["id"] for r in database.get_activity(DAY) if r["app"] == "Word"][0]
+    fix(entry, category="Research")
+    agg = summarizer._aggregate(DAY)
+    assert ("Word", "Client A", "Research", True) in agg["by_proj"]
+
+
+def _ai_report(monkeypatch):
+    settings.set("ai_enabled", True)
+    monkeypatch.setattr(llm, "chat", lambda *a, **k: ("## Work Done\n1. Wrote by AI", "m"))
+    summarizer.generate_report(DAY)
+    monkeypatch.setattr(llm, "chat", lambda *a, **k: None)
+
+
+@pytest.mark.parametrize("ai_on", [True, False])
+def test_an_ai_report_is_not_replaced_by_a_simple_one_unasked(client, monkeypatch, ai_on):
+    _ai_report(monkeypatch)
+    settings.set("ai_enabled", ai_on)
+    post = lambda **b: client.post("/api/report/generate", json={"day": DAY, **b}).get_json()
+    r = post()
+    assert r["kept_ai"] is True and r["tasks"][0]["text"] == "Wrote by AI"
+    r = post(replace_ai=True)
+    assert r["kept_ai"] is False and r["engine"] == "rule-based"
+    assert post()["kept_ai"] is False                       # a simple one may be replaced

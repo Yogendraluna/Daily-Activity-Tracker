@@ -135,3 +135,12 @@ def test_only_one_folder_window(client):
     import api_settings
     with api_settings._picking:
         assert client.post("/api/settings/pick-folder").status_code == 409
+
+
+def test_an_address_can_be_checked_without_saving_it(client):
+    before = client.get("/api/settings").get_json()["values"]["ai_url"]
+    check = lambda url: client.post("/api/settings/check-address", json={"url": url})
+    assert check("http://10.0.0.9:1234/v1").get_json()["remote"] is True
+    assert check("http://localhost:1234/v1").get_json()["remote"] is False
+    assert check("ftp://x").status_code == 400 and check(None).status_code == 400
+    assert client.get("/api/settings").get_json()["values"]["ai_url"] == before

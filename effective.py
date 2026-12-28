@@ -2,7 +2,7 @@
 applied. This is the only source for anything shown or reported.
 
 For each of project, category and is_work the first of these that sets it wins:
-the newest correction, the winning rule, what the tracker detected. The tracker
+the newest correction, the winning rule for it, what the tracker detected. The tracker
 itself keeps using detected values, so a correction never changes how later
 time is recorded.
 """
@@ -51,23 +51,26 @@ def matches(rule, row, day):
     return _in_dates(rule, day) and matches_conditions(rule, row)
 
 
-def winning_rule(row, rule_list, day):
-    """The matching rule with the most conditions, then the newest."""
-    hits = [r for r in rule_list if matches(r, row, day)]
-    return max(hits, default=None, key=lambda r: (
+def winning_rules(row, rule_list, day):
+    """{field: rule}: for each field the matching rule that sets it, the one
+    with the most conditions first, then the newest. Choosing per field lets a
+    rule for the category leave another rule's project alone."""
+    hits = sorted((r for r in rule_list if matches(r, row, day)), key=lambda r: (
         sum(bool(r[k]) for k in rules.CONDITIONS), r["created_ts"], r["id"]))
+    return {key: r for r in hits for key in r["changes"]}
 
 
-def _one(row, corrections, rule):
+def _one(row, corrections, won):
     values = {"project": row["project"], "category": row["category"]}
     origin = dict.fromkeys(FIELDS, "detected")
-    layers = [("rule", rule["changes"])] if rule else []
+    layers = [("rule", {key: r["changes"][key] for key, r in won.items()})]
     layers += [("correction", c) for c in corrections]
     for name, changes in layers:            # later layers win
         for key, value in changes.items():
             values[key], origin[key] = value, name
     out = {**row, "project": values["project"], "category": values["category"],
-           "rule_id": rule["id"] if rule else None, "origin": origin,
+           # The rule to point the user to; the project matters most.
+           "rule_id": next((won[f]["id"] for f in FIELDS if f in won), None), "origin": origin,
            "work_follows": "is_work" not in values and not row["is_idle"],
            "detected": {"project": row["project"], "category": row["category"],
                         "source": row.get("source")}}
@@ -92,7 +95,7 @@ def _one(row, corrections, rule):
 def apply(rows, corrections, rule_list, day):
     """`rows` with corrections and rules applied. Pure; returns new dicts."""
     return [_one(r, corrections.get(r.get("id"), ()),
-                 winning_rule(r, rule_list, day) if rule_list else None)
+                 winning_rules(r, rule_list, day) if rule_list else {})
             for r in rows]
 
 

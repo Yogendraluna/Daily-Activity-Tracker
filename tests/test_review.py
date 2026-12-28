@@ -153,3 +153,15 @@ def test_names_offered():
     rules.add_correction(DAY, [i], {"project": "old"}, 1)
     assert review.project_names() == ["Client A", "New", "Old"]
     assert review.category_names() == ["Admin", "3D / Modeling", "Browser", "Coding"]
+
+
+def test_away_marked_as_work_needs_no_look():
+    away = {**_row(app="(idle)", title="", category="Idle", project=None, idle=1),
+            "end_ts": 1800, "duration": 1800}
+    assert review.blocks(effective.apply([away], {1: [{"is_work": True}]}, [], DAY))["attention"] == 0
+
+
+def test_work_follows_only_when_it_does_for_every_entry():
+    rows = [{**_row(id=i), "start_ts": i, "end_ts": i + 200, "duration": 200} for i in (1, 2)]
+    out = review.blocks(effective.apply(rows, {1: [{"is_work": True}]}, [], DAY))["blocks"]
+    assert len(out) == 1 and out[0]["work_follows"] is False

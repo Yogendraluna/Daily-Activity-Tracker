@@ -69,6 +69,7 @@ def _block(rows):
         "rule_id": next((r["rule_id"] for r in rows if r["rule_id"]), None),
         # Someone who chose "no project" has already looked at it.
         "attention": (seconds >= ATTENTION and first["is_work"] and not idle and not project
+                      and first["detected"]["category"] != "Idle"
                       and any(r["origin"]["project"] == "detected" for r in rows)),
         "suggest": suggest(max(rows, key=_seconds)),
         "items": [item(r) for r in rows],

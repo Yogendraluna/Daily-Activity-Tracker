@@ -118,6 +118,16 @@ def test_ai():
     return jsonify(llm.test_connection(url))
 
 
+@bp.post("/check-address")
+def check_address():
+    """Whether an address is on another machine, without saving or calling it."""
+    try:
+        url = settings.clean("ai_url", (_body() or {}).get("url"))
+    except SettingError as e:
+        return _error(str(e))
+    return jsonify({"url": url, "remote": _is_remote(url)})
+
+
 # ---------------------------------------------------------------------------
 # The Windows folder window
 # ---------------------------------------------------------------------------

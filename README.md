@@ -118,11 +118,14 @@ app will upgrade that day's report automatically.
 |----------|--------|
 | `LM_STUDIO_URL` | AI server address, e.g. `http://localhost:1234/v1` |
 | `LM_STUDIO_MODEL` | Use this model id |
+| `AI_TODO_WORK_START` | When tracking starts, e.g. `09:00` |
+| `AI_TODO_REPORT_TIME` | When the report is written, e.g. `18:00` |
+| `AI_TODO_IDLE_THRESHOLD` | Seconds without input before a break |
 | `AI_TODO_DATA_DIR` | Keep the database, reports and logs in this folder |
 | `AI_TODO_PORT` | Dashboard port (default 8765) |
 | `AI_TODO_DEV` | `1` shows the Test tab, for development |
 
-The first two win over Settings, which then shows them as locked. Open a **new**
+The first five win over Settings, which then shows them as locked. Open a **new**
 terminal after `setx` so the variables are picked up.
 
 ## Run

@@ -6,9 +6,9 @@ from collections import defaultdict
 from datetime import datetime
 
 from config import IDLE_BREAK_CAP, REPORTS_DIR
-from database import get_todos, save_report
+from database import get_report, get_todos, save_report
 from classifier import NON_WORK_CATEGORIES, is_work_category  # noqa: F401 (re-exported)
-from effective import day_rows, live_row
+from effective import day_rows, has_real_project, live_row
 import llm
 import settings
 import tracker
@@ -46,7 +46,7 @@ def _subject(row):
     session (which has no `source`: linking happens at flush). A project set by
     a correction or a rule always counts."""
     if (row.get("category") or "Other") == "Research":
-        if row.get("source") in ("research", "correction", "rule") and row.get("project"):
+        if has_real_project(row):
             return row["project"]
         return f"Learning: {row.get('topic') or 'General'}"
     return row.get("project") or "General"
@@ -326,13 +326,14 @@ def _persist(day, tasks, notes, engine, agg, todos, as_of):
     return markdown
 
 
-def generate_report(day=None, ai_only=False, prefer_ai=True):
+def generate_report(day=None, ai_only=False, prefer_ai=True, replace_ai=True):
     """Generate + persist the report for `day` (default today).
 
     If `ai_only` is True, do nothing unless the local model produces the report
     (used by the background upgrade pass so a rule-based report is never
     re-saved as rule-based). If `prefer_ai` is False, skip the model entirely
-    and use the fast rule-based path (used by the Test seeder)."""
+    and use the fast rule-based path (used by the Test seeder). If `replace_ai`
+    is False, a report the model wrote is not replaced by a rule-based one."""
     if day is None:
         day = datetime.now().strftime("%Y-%m-%d")
 
@@ -349,6 +350,10 @@ def generate_report(day=None, ai_only=False, prefer_ai=True):
     else:
         if ai_only:
             return {"day": day, "engine": None, "markdown": None, "skipped": True}
+        old = None if replace_ai else get_report(day)
+        if old and (old["engine"] or "").startswith(llm.ENGINE_PREFIX):
+            return {"day": day, "engine": old["engine"], "markdown": old["markdown"],
+                    "kept_ai": True}
         tasks, notes = _rule_based_tasks(day, agg, todos)
         engine = "rule-based"
 
@@ -360,7 +365,7 @@ def generate_report(day=None, ai_only=False, prefer_ai=True):
 def rebuild_report_markdown(day):
     """Refresh the stored markdown + .md file from the (possibly hand-edited)
     tasks, without changing engine/edited state. Call after task edits."""
-    from database import get_report, get_report_tasks, get_subtasks_for_day
+    from database import get_report_tasks, get_subtasks_for_day
     rep = get_report(day)
     if not rep:
         return

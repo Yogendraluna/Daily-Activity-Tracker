@@ -208,7 +208,8 @@ day_reviews      (day PRIMARY KEY, reviewed_ts)
 2. the winning rule, if it sets that value;
 3. what the tracker detected (`is_work` comes from the category, as today).
 
-One rule wins per entry: the one with the most conditions, then the newest.
+For each value, the matching rule that sets it with the most conditions wins,
+then the newest, so two rules that set different things both apply.
 Rules always test the **detected** values, so rules cannot trigger each other.
 
 ### 5.4 The corrected day: `effective.py` (new)

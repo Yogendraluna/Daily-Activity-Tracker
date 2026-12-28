@@ -175,3 +175,20 @@ def test_screen_knows_when_work_follows_the_category(client):
     assert "Leisure" in d["non_work"] and d["blocks"][0]["work_follows"] is True
     d = _correct(client, changes={"is_work": True}).get_json()
     assert d["blocks"][0]["work_follows"] is False
+
+
+def test_live_entry_follows_rules(client, monkeypatch):
+    live = {"app": "Discord", "title": "x", "category": "Communication", "project": None,
+            "is_idle": False, "url": None, "topic": None, "start_ts": 5, "elapsed": 90}
+    monkeypatch.setattr("tracker.live_session", lambda: live)
+    rules.add_rule({"app": "Discord"}, {"project": "Team"}, None, 1.0)
+    assert client.get("/api/review/" + TODAY).get_json()["live"]["project"] == "Team"
+
+
+def test_only_a_rule_that_really_does_the_same_is_reused(client):
+    body = {"rule": {"conditions": {"app": "Google Chrome"}, "scope": "all"}}
+    first = _correct(client, **body).get_json()["rule_id"]
+    today = _correct(client, rule={**body["rule"], "scope": "today"}).get_json()["rule_id"]
+    assert today and today != first
+    rules.stop_rule(first, TODAY, 5.0)
+    assert _correct(client, **body).get_json()["rule_id"]

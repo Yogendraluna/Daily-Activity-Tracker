@@ -218,7 +218,7 @@ async function loadSettings() {
         <div id="setFolders"></div>`)
     + card("Rules", "list", `
         <p class="set-hint">What the app learned from your corrections on the Review screen.</p>
-        <div id="setRules"></div>`)
+        <div id="setRules" tabindex="-1"></div>`)
     + card("Reports", "file", `
         <div class="set-row">
             <label class="set-label" for="setReport">Write my report at</label>

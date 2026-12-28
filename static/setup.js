@@ -123,11 +123,13 @@ const SU_STEPS = [
         async save() {
             const on = $("#suAi").checked;
             if (on) {
-                await suSave("ai_url", $("#suUrl").value);
-                if (setData.ai_remote && suWarned !== setData.values.ai_url) {
-                    suWarned = setData.values.ai_url;
+                // Ask before saving: with AI already on, a saved address is used at once.
+                const { url, remote } = await setRequest("/check-address", { url: $("#suUrl").value });
+                if (remote && suWarned !== url) {
+                    suWarned = url;
                     throw new Error("Your activity text will be sent to this address. Press Next again if that's what you want.");
                 }
+                await suSave("ai_url", url);
             }
             await suSave("ai_enabled", on);
         },
@@ -195,7 +197,7 @@ async function suRender() {
             </div>
         </div>`;
     step.ready();
-    if ($("#suBack")) $("#suBack").addEventListener("click", () => { suStep--; suRender(); });
+    if ($("#suBack")) $("#suBack").addEventListener("click", () => { suBusy(true); suStep--; suRender(); });
     if ($("#suSkip")) $("#suSkip").addEventListener("click", () => suAgain ? suClose() : suFinish());
     $("#suNext").addEventListener("click", suNext);
     // Enter in a field goes on, except where a folder path is being added.

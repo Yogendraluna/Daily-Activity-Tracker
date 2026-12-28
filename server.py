@@ -388,9 +388,12 @@ def report(day):
 
 @app.route("/api/report/generate", methods=["POST"])
 def report_generate():
-    day = _safe_day(_body().get("day"))
-    generate_report(day)
-    return jsonify(_report_payload(day))
+    data = _body()
+    day = _safe_day(data.get("day"))
+    # Once the user agreed to a simple report, there is no need to try the AI again.
+    replace = data.get("replace_ai") is True
+    result = generate_report(day, prefer_ai=not replace, replace_ai=replace)
+    return jsonify({**_report_payload(day), "kept_ai": bool(result.get("kept_ai"))})
 
 
 # ---- editable work-done tasks ----

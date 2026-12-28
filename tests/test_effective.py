@@ -54,11 +54,11 @@ def test_correction_can_clear_a_rules_project():
 def test_most_conditions_wins_then_newest():
     broad_new = rule({"project": "broad"}, id=3, created=9.0, app="Chrome")
     narrow = rule({"project": "narrow"}, id=1, app="Chrome", title_contains="figma")
-    assert effective.winning_rule(row(), [broad_new, narrow], DAY)["id"] == 1
+    assert effective.winning_rules(row(), [broad_new, narrow], DAY)["project"]["id"] == 1
     old = rule({"project": "old"}, id=2, app="Chrome")
-    assert effective.winning_rule(row(), [broad_new, old], DAY)["id"] == 3
+    assert effective.winning_rules(row(), [broad_new, old], DAY)["project"]["id"] == 3
     tie = rule({"project": "tie"}, id=4, created=9.0, app="Chrome")
-    assert effective.winning_rule(row(), [tie, broad_new], DAY)["id"] == 4
+    assert effective.winning_rules(row(), [tie, broad_new], DAY)["project"]["id"] == 4
 
 
 def test_rules_do_not_trigger_each_other():
@@ -154,7 +154,7 @@ def test_day_rows(entry):
     assert effective.day_rows(DAY)[0]["project"] == "A"
 
 
-@pytest.mark.parametrize("broken", ["winning_rule", "rules.all_rules", "rules.corrections_for"])
+@pytest.mark.parametrize("broken", ["winning_rules", "rules.all_rules", "rules.corrections_for"])
 def test_failure_returns_detected_values(entry, monkeypatch, broken):
     rules.add_rule({"app": "Chrome"}, {"project": "X"}, None, 1.0)
 
@@ -197,3 +197,14 @@ def test_removing_a_stopped_rule_does_not_touch_days_after_it_stopped(entry):
     rules.stop_rule(r, DAY, 20)
     rules.remove_rule(r, 40)
     assert not effective.changed_since(DAY, 30)
+
+
+def test_two_rules_that_set_different_things_both_apply():
+    project = rule({"project": "Client A"}, id=1, created=1.0, app="Chrome")
+    category = rule({"category": "Meetings"}, id=2, created=9.0, app="Chrome")
+    r = one(row(), (), [project, category])
+    assert (r["project"], r["category"], r["rule_id"]) == ("Client A", "Meetings", 1)
+    # For the same thing, the most specific still wins, then the newest.
+    narrow = rule({"category": "Design"}, id=3, app="Chrome", title_contains="figma")
+    r = one(row(), (), [project, category, narrow])
+    assert (r["project"], r["category"]) == ("Client A", "Design")

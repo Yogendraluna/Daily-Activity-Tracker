@@ -460,16 +460,28 @@ $("#autostartBtn").addEventListener("click", async () => {
     toast(r.autostart ? "Will start on login" : "Autostart disabled");
     loadStatus();
 });
+// Write a day's report. One the AI wrote is only replaced by a simple one if the
+// user agrees. Returns the message to show.
+async function writeReport(day) {
+    const post = (more) => api("/api/report/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ day, ...more }) });
+    let r = await post();
+    if (r.kept_ai) {
+        if (!confirm("The AI can't be used right now. Replace this AI-written report with a simple one?")) return "Kept the AI-written report.";
+        r = await post({ replace_ai: true });
+    }
+    return "Report written (" + (r.engine || "rule-based") + ")";
+}
+
 $("#genBtn").addEventListener("click", async () => {
     $("#genBtn").innerHTML = icon("sparkle") + "<span>generating…</span>";
     $("#genBtn").disabled = true;
-    const r = await api("/api/report/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const day = (await api("/api/status")).today, said = await writeReport(day);
     $("#genBtn").innerHTML = icon("sparkle") + "<span>Generate Report</span>";
     $("#genBtn").disabled = false;
-    toast("Report generated (" + (r.engine || "rule-based") + ")");
+    toast(said);
     document.querySelector('.navitem[data-tab="reports"]').click();
     await loadDays();
-    loadReport(r.day);
+    loadReport(day);
 });
 $("#refreshBtn").addEventListener("click", loadToday);
 
@@ -1132,10 +1144,10 @@ $("#rRegen").addEventListener("click", async () => {
     if (r0.edited && !confirm("This report has manual edits. Regenerate and overwrite them with AI?")) return;
     $("#rRegen").innerHTML = icon("sparkle", "ic-sm") + " generating…";
     $("#rRegen").disabled = true;
-    const r = await api("/api/report/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ day: currentDay }) });
+    const said = await writeReport(currentDay);
     $("#rRegen").innerHTML = icon("sparkle", "ic-sm") + " Regenerate with AI";
     $("#rRegen").disabled = false;
-    toast("Regenerated (" + (r.engine || "rule-based") + ")");
+    toast(said);
     loadReport(currentDay);
 });
 $("#rUpdate").addEventListener("click", () => $("#rRegen").click());
