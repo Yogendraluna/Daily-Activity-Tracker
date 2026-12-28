@@ -80,6 +80,17 @@ AUTHORING_CATEGORIES = frozenset({
     "Documents", "Notes",
 })
 
+# Categories that are never "work done" (background / entertainment / OS noise).
+# Leisure still appears in the Today breakdown — the hours are real and hiding
+# them would be dishonest — but it is kept out of the AI context, the work-done
+# list and anything exported downstream.
+NON_WORK_CATEGORIES = {"Music", "System", "Leisure"}
+
+
+def is_work_category(category):
+    return (category or "") not in NON_WORK_CATEGORIES
+
+
 BROWSER_EXES = {"chrome.exe", "brave.exe", "msedge.exe", "firefox.exe", "opera.exe"}
 
 import settings

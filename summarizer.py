@@ -7,6 +7,7 @@ from datetime import datetime
 
 from config import IDLE_BREAK_CAP, REPORTS_DIR
 from database import get_activity, get_todos, save_report
+from classifier import NON_WORK_CATEGORIES, is_work_category as _is_work
 import llm
 import settings
 import tracker
@@ -110,17 +111,6 @@ def _aggregate(day):
 # Apps that usually mean a meeting / call happened.
 MEETING_APPS = {"Zoom", "Microsoft Teams", "Discord", "Slack", "WhatsApp",
                 "Google Meet", "Skype"}
-
-# Categories that are never "work done" (background / entertainment / OS noise).
-# Leisure still appears in the Today breakdown — the hours are real and hiding
-# them would be dishonest — but it is kept out of the AI context, the work-done
-# list and anything exported downstream.
-NON_WORK_CATEGORIES = {"Music", "System", "Leisure"}
-
-
-def _is_work(category):
-    return (category or "") not in NON_WORK_CATEGORIES
-
 
 def _build_context(day):
     """A rich text digest fed to the model so it can name concrete tasks."""
