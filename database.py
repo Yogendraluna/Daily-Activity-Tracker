@@ -128,6 +128,46 @@ def init_db():
                 value TEXT NOT NULL
             );
 
+            /* The user's corrections and rules, beside the recording and never
+               in it: see rules.py. `changes` is JSON holding only what was
+               changed. */
+            CREATE TABLE IF NOT EXISTS corrections (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                day        TEXT NOT NULL,
+                changes    TEXT NOT NULL,
+                created_ts REAL NOT NULL,
+                undone_ts  REAL,
+                reset_ts   REAL             -- last time entries were taken out
+            );
+            CREATE INDEX IF NOT EXISTS idx_corrections_day ON corrections(day);
+
+            CREATE TABLE IF NOT EXISTS correction_items (
+                correction_id INTEGER NOT NULL,
+                activity_id   INTEGER NOT NULL,
+                PRIMARY KEY (correction_id, activity_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_correction_items_activity
+                ON correction_items(activity_id);
+
+            CREATE TABLE IF NOT EXISTS rules (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                app              TEXT,
+                title_contains   TEXT,
+                site             TEXT,
+                detected_project TEXT,
+                changes          TEXT NOT NULL,
+                from_day         TEXT,      -- NULL = all past days too
+                until_day        TEXT,      -- first day it no longer applies
+                created_ts       REAL NOT NULL,
+                updated_ts       REAL NOT NULL,
+                removed_ts       REAL       -- set = applies nowhere
+            );
+
+            CREATE TABLE IF NOT EXISTS day_reviews (
+                day         TEXT PRIMARY KEY,
+                reviewed_ts REAL NOT NULL
+            );
+
             /* Research links. The favicon is stored as bytes rather than as a
                remote URL so the dashboard never phones a third-party server
                while rendering — same reasoning as the cached album art, and it
@@ -534,6 +574,11 @@ def clear_day(day, todos=False):
     """Remove a day's activity + report (and optionally its todos). Used by the
     dashboard's Test tools to reset a day for re-testing."""
     with get_conn() as conn:
+        conn.execute(
+            "DELETE FROM correction_items WHERE correction_id IN "
+            "(SELECT id FROM corrections WHERE day=?)", (day,))
+        conn.execute("DELETE FROM corrections WHERE day=?", (day,))
+        conn.execute("DELETE FROM day_reviews WHERE day=?", (day,))
         conn.execute("DELETE FROM activity WHERE day=?", (day,))
         conn.execute("DELETE FROM reports WHERE day=?", (day,))
         conn.execute(
