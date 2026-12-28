@@ -45,6 +45,7 @@ def item(row):
     return {"id": row["id"], "app": row["app"], "title": row["title"] or "",
             "project": _project(row), "category": row["category"],
             "is_work": row["is_work"], "is_idle": bool(row["is_idle"]),
+            "work_follows": row["work_follows"],
             "start_ts": row["start_ts"], "end_ts": row["end_ts"],
             "seconds": _seconds(row), "origin": _origin([row]),
             "rule_id": row["rule_id"], "suggest": suggest(row)}
@@ -61,6 +62,8 @@ def _block(rows):
         "ids": [r["id"] for r in rows], "app": apps[0], "apps": apps,
         "project": project, "category": first["category"],
         "is_work": first["is_work"], "is_idle": idle,
+        # Whether "counts as work" comes from the category, not from a choice.
+        "work_follows": all(r["work_follows"] for r in rows),
         "start_ts": first["start_ts"], "end_ts": max(r["end_ts"] for r in rows),
         "seconds": seconds, "entries": len(rows), "origin": _origin(rows),
         "rule_id": next((r["rule_id"] for r in rows if r["rule_id"]), None),

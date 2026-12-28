@@ -149,3 +149,29 @@ def test_other_devices_and_sites_are_refused(client):
     r = client.post(f"/api/review/{DAY}/reviewed", json={"on": True},
                     headers={"Origin": "https://evil.example"})
     assert r.status_code == 403
+
+
+def test_adding_a_rule_afterwards_replaces_the_first_save(client):
+    ids = _ids(client)
+    first = _correct(client).get_json()["correction_id"]
+    d = _correct(client, ids=ids, replaces=first,
+                 rule={"conditions": {"app": "Google Chrome"}, "scope": "all"}).get_json()
+    assert len(rules.corrections_for(DAY)[ids[0]]) == 1
+    d = client.post("/api/review/undo", json={"correction_id": d["correction_id"],
+                                              "rule_id": d["rule_id"], "day": DAY}).get_json()
+    assert d["blocks"][0]["origin"] == "detected"
+
+
+def test_a_refused_second_save_keeps_the_first(client):
+    ids = _ids(client)
+    first = _correct(client).get_json()["correction_id"]
+    assert _correct(client, ids=ids, replaces=first, changes={}).status_code == 400
+    assert _correct(client, ids=ids, replaces="x").status_code == 400
+    assert rules.corrections_for(DAY)[ids[0]] == [{"project": "A"}]
+
+
+def test_screen_knows_when_work_follows_the_category(client):
+    d = client.get("/api/review/" + DAY).get_json()
+    assert "Leisure" in d["non_work"] and d["blocks"][0]["work_follows"] is True
+    d = _correct(client, changes={"is_work": True}).get_json()
+    assert d["blocks"][0]["work_follows"] is False

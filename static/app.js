@@ -298,12 +298,24 @@ function bindTip(el, name, value, color) {
 }
 
 let toastTimer;
-function toast(msg) {
+// `action` adds a button: { label, run }. The message then stays longer, and as
+// long as the button has focus or the pointer is on it.
+function toast(msg, action) {
     let t = $("#toast");
-    if (!t) { t = document.createElement("div"); t.id = "toast"; t.className = "toast"; document.body.appendChild(t); }
+    if (!t) { t = document.createElement("div"); t.id = "toast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
     t.textContent = msg; t.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+    const hide = () => {
+        if (action && t.matches(":hover, :focus-within")) toastTimer = setTimeout(hide, 1500);
+        else { t.classList.remove("show"); t.querySelector("button")?.remove(); }
+    };
+    if (action) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "btn small"; b.textContent = action.label;
+        b.onclick = () => { b.disabled = true; clearTimeout(toastTimer); t.classList.remove("show"); b.remove(); action.run(); };
+        t.append(b);
+    }
+    toastTimer = setTimeout(hide, action ? 9000 : 2200);
 }
 
 // ---- modal (with optional sub-tasks) ---------------------------------------
@@ -387,6 +399,7 @@ document.querySelectorAll(".navitem").forEach(tab => {
         $("#tab-" + tab.dataset.tab).classList.add("active");
         moveNavIndicator();
         if (tab.dataset.tab === "today") loadToday();
+        if (tab.dataset.tab === "review") loadReview();
         if (tab.dataset.tab === "reports") loadDays();
         if (tab.dataset.tab === "test") loadTestState();
         if (tab.dataset.tab === "plugins") loadPlugins();
@@ -880,6 +893,8 @@ async function loadReport(day) {
         ? `Generated at ${r.generated_at || "—"} · AI Model: ${eng}` + (r.edited ? " · edited" : "")
         : "No report yet — click Regenerate with AI (or the top Generate Report).";
 
+    $("#rChanged").hidden = !r.changed_since_report;
+
     // stat cards
     $("#rStats").innerHTML = [
         ["Active Time", r.stats.active, "clock"], ["Idle / Breaks", r.stats.idle, "coffee"],
@@ -1123,6 +1138,7 @@ $("#rRegen").addEventListener("click", async () => {
     toast("Regenerated (" + (r.engine || "rule-based") + ")");
     loadReport(currentDay);
 });
+$("#rUpdate").addEventListener("click", () => $("#rRegen").click());
 $("#rAddTodo").addEventListener("click", () => {
     openModal({ title: "Add Todo", label: "Todo", placeholder: "What do you need to do?", okText: "Add Todo", subtasks: true }, async (text, subs) => {
         await api("/api/todos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, day: currentDay, subtasks: subs }) });

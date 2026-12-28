@@ -86,6 +86,7 @@
             <!-- aria-label is set explicitly: the <span> is hidden on narrow
                  viewports, which would otherwise leave an unnamed icon button. -->
             <button class="navitem active" data-tab="today" aria-label="Today"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg> <span>Today</span></button>
+            <button class="navitem" data-tab="review" aria-label="Review"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg> <span>Review</span></button>
             <button class="navitem" data-tab="reports" aria-label="Reports"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg> <span>Reports</span></button>
             <button class="navitem" data-tab="meetings" aria-label="Meetings"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg> <span>Meetings</span></button>
             <button class="navitem" data-tab="links" aria-label="Links"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg> <span>Links</span></button>
@@ -191,6 +192,11 @@
                 </div>
             </section>
 
+            <!-- ===================== REVIEW ===================== -->
+            <section id="tab-review" class="tabpane">
+                <div id="reviewView" class="rv"><div class="empty">Loading…</div></div>
+            </section>
+
             <!-- ===================== REPORTS ===================== -->
             <section id="tab-reports" class="tabpane">
                 <div class="reports-layout">
@@ -223,6 +229,11 @@
                                 <button id="rNext" class="btn small" title="Next day" aria-label="Next day">
                                     <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevR"/></svg></button>
                             </div>
+                        </div>
+
+                        <div id="rChanged" class="rv-notice" role="status" hidden>
+                            <span>This day has changed since the report was written.</span>
+                            <button id="rUpdate" class="btn small" type="button">Update report</button>
                         </div>
 
                         <div id="rStats" class="stat-row"></div>
@@ -438,8 +449,12 @@
 <!-- First-launch setup, filled in by setup.js. -->
 <div id="setup" class="setup" hidden role="dialog" aria-modal="true" aria-labelledby="suTitle"></div>
 
+<!-- Edit panel of the Review screen and the rules list, filled in by review.js. -->
+<dialog id="rvDialog" class="rv-dialog" aria-labelledby="rvTitle"></dialog>
+
 <script src="/static/settings.js"></script>
 <script src="/static/setup.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/review.js"></script>
 </body>
 </html>

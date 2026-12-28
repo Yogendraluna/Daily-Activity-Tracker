@@ -3,10 +3,11 @@
 
 let setData = null;             // last answer from /api/settings
 
-async function setRequest(path, body) {
+// Also used by the Review screen.
+async function request(url, body) {
     let r, data;
     try {
-        r = await fetch("/api/settings" + path, body === undefined ? {} : {
+        r = await fetch(url, body === undefined ? {} : {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
@@ -18,6 +19,8 @@ async function setRequest(path, body) {
     if (!r.ok) throw new Error(data.error || "That could not be saved.");
     return data;
 }
+
+const setRequest = (path, body) => request("/api/settings" + path, body);
 
 const saveSetting = async (key, value) => {
     setData = await setRequest("", { key, value });
@@ -213,6 +216,9 @@ async function loadSettings() {
     + card("Project folders", "folder", `
         <p class="set-hint">Files you save in these folders tell the app which project you are working on.</p>
         <div id="setFolders"></div>`)
+    + card("Rules", "list", `
+        <p class="set-hint">What the app learned from your corrections on the Review screen.</p>
+        <div id="setRules"></div>`)
     + card("Reports", "file", `
         <div class="set-row">
             <label class="set-label" for="setReport">Write my report at</label>
@@ -332,6 +338,7 @@ async function loadSettings() {
         loadStatus();
     });
 
+    loadRules();
     const box = $("#setFolders");
     renderFolderEditor(box, setData.roots, async (edit) => {
         const roots = await saveFolders(edit);

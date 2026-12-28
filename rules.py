@@ -115,12 +115,15 @@ def add_rule(conditions, changes, from_day, now):
         return _add_rule(conn, conditions, changes, from_day, now)
 
 
-def save_correction_with_rule(day, ids, changes, conditions, from_day, now):
-    """Both or neither. `conditions` None saves only the correction. If a rule
+def save_correction_with_rule(day, ids, changes, conditions, from_day, now, replaces=None):
+    """Both or neither. `conditions` None saves only the correction. `replaces`
+    is an earlier correction this one takes the place of. If a rule
     already says exactly this, none is added and the rule id is None, so that
     undoing this save leaves the older rule alone."""
     with database.get_conn() as conn:
         cid = _add_correction(conn, day, ids, changes, now)
+        if replaces is not None:
+            _undo_correction(conn, replaces, now)
         if conditions is None:
             return cid, None
         cond, clean = clean_conditions(conditions), clean_changes(changes)

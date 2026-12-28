@@ -9,6 +9,7 @@ import effective
 import review
 import rules
 import tracker
+from classifier import NON_WORK_CATEGORIES
 from rules import RuleError
 from summarizer import is_day
 
@@ -62,6 +63,7 @@ def _payload(day, **extra):
         "day": day, **review.blocks(effective.day_rows(day)),
         "reviewed": rules.reviewed_ts(day) is not None, "live": _live(day),
         "projects": review.project_names(), "categories": review.category_names(),
+        "non_work": sorted(NON_WORK_CATEGORIES),
         **extra})
 
 
@@ -81,7 +83,8 @@ def correct(day):
         # "From today" means today, also when an older day is being corrected.
         from_day = _today() if rule["scope"] == "today" else None
     cid, rid = rules.save_correction_with_rule(
-        day, data.get("ids"), data.get("changes"), conditions, from_day, time.time())
+        day, data.get("ids"), data.get("changes"), conditions, from_day, time.time(),
+        _id(data.get("replaces"), True))
     return _payload(day, correction_id=cid, rule_id=rid)
 
 
