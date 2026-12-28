@@ -37,7 +37,7 @@ def test_correction_beats_rule_beats_detected():
     r = one(row(), [{"project": "C"}], [rule({"project": "R", "category": "Design"}, app="chrome")])
     assert (r["project"], r["category"]) == ("C", "Design")
     assert r["origin"] == {"project": "correction", "category": "rule", "is_work": "rule"}
-    assert r["detected"] == {"project": "Figma", "category": "Browser"}
+    assert r["detected"] == {"project": "Figma", "category": "Browser", "source": None}
     assert (r["source"], r["rule_id"]) == ("correction", 1)
 
 

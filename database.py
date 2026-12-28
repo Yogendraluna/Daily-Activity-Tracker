@@ -281,6 +281,13 @@ def get_activity(day):
         return [dict(r) for r in rows]
 
 
+def get_activity_between(first_day, last_day):
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM activity WHERE day BETWEEN ? AND ? ORDER BY start_ts",
+            (first_day, last_day))]
+
+
 def get_days_with_data():
     with get_conn() as conn:
         rows = conn.execute(

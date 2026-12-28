@@ -68,7 +68,8 @@ def _one(row, corrections, rule):
             values[key], origin[key] = value, name
     out = {**row, "project": values["project"], "category": values["category"],
            "rule_id": rule["id"] if rule else None, "origin": origin,
-           "detected": {"project": row["project"], "category": row["category"]}}
+           "detected": {"project": row["project"], "category": row["category"],
+                        "source": row.get("source")}}
     if origin["project"] != "detected":
         out["source"] = origin["project"]
     if row["is_idle"]:

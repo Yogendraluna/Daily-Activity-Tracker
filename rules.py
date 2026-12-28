@@ -116,9 +116,9 @@ def add_rule(conditions, changes, from_day, now):
 
 
 def save_correction_with_rule(day, ids, changes, conditions, from_day, now):
-    """Both or neither. `conditions` None saves only the correction. A rule that
-    already says exactly this is reused, so saving twice does not pile up
-    copies."""
+    """Both or neither. `conditions` None saves only the correction. If a rule
+    already says exactly this, none is added and the rule id is None, so that
+    undoing this save leaves the older rule alone."""
     with database.get_conn() as conn:
         cid = _add_correction(conn, day, ids, changes, now)
         if conditions is None:
@@ -129,7 +129,7 @@ def save_correction_with_rule(day, ids, changes, conditions, from_day, now):
                     and r["from_day"] == from_day
                     and all((r[k] or "").casefold() == (cond[k] or "").casefold()
                             for k in CONDITIONS)):
-                return cid, r["id"]
+                return cid, None
         return cid, _add_rule(conn, cond, clean, from_day, now)
 
 
@@ -213,6 +213,15 @@ def all_rules():
 def active_rules():
     """Rules that still apply to new entries."""
     return [r for r in all_rules() if not r["removed_ts"] and not r["until_day"]]
+
+
+def all_changes():
+    """[(changes, when)] of every correction and rule in force."""
+    with database.get_conn() as conn:
+        found = [(json.loads(r["changes"]), r["created_ts"]) for r in conn.execute(
+            "SELECT changes, created_ts FROM corrections WHERE undone_ts IS NULL")]
+        return found + [(r["changes"], r["created_ts"]) for r in _read_rules(conn)
+                        if not r["removed_ts"]]
 
 
 def corrections_changed(day, ts):
