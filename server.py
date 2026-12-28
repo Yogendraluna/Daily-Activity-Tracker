@@ -5,6 +5,7 @@ from datetime import datetime
 
 from flask import Flask, jsonify, make_response, request, render_template
 
+import api_review
 import api_settings
 import autostart
 import database as db
@@ -19,6 +20,7 @@ from summarizer import _aggregate, _fmt_dur, generate_report, rebuild_report_mar
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True  # pick up index.html edits w/o restart
 app.config["MAX_CONTENT_LENGTH"] = 256 * 1024  # reject oversized request bodies
+app.register_blueprint(api_review.bp)
 app.register_blueprint(api_settings.bp)
 app.register_blueprint(api_settings.setup_bp)
 
