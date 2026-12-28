@@ -422,6 +422,8 @@ let cachedToday = null;
 async function loadStatus() {
     const s = await api("/api/status");
     cachedToday = s.today;
+    $('.navitem[data-tab="test"]').hidden = !s.dev;
+    setupStatus(s.setup_done);
     const shortModel = s.ai_model ? s.ai_model.split("/").pop() : "";
     $("#subtitle").textContent = fmtDateLine(s.today) + (s.paused ? " · paused" : "");
     const lm = $("#lmStatus");

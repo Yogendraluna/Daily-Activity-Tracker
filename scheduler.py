@@ -67,6 +67,8 @@ class Scheduler(threading.Thread):
             meta_set("last_carryover_day", today)
 
     def _maybe_report(self):
+        if not settings.get("setup_done"):
+            return
         now = datetime.now()
         today = now.strftime("%Y-%m-%d")
         # At/after the report time, if today's report hasn't been auto-generated yet.

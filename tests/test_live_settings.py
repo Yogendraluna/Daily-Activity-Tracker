@@ -16,6 +16,7 @@ import tracker
 @pytest.fixture(autouse=True)
 def _db():
     database.init_db()
+    settings.set("setup_done", True)
 
 
 @pytest.fixture

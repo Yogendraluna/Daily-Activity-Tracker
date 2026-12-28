@@ -456,6 +456,12 @@ class Tracker(threading.Thread):
                   self._cur["app"] if self._cur else "-")
 
     def _tick(self):
+        # Nothing at all is noted until the user has finished setup. Returns
+        # without closing anything: once setup is done this can only be a
+        # failed read of the settings, and the next tick tries again.
+        if not settings.get("setup_done"):
+            return
+
         now = datetime.now()
 
         if self.paused:

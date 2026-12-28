@@ -31,6 +31,40 @@ function setMsg(id, text, kind = "") {
     el.className = "set-msg" + (kind ? " " + kind : "");
 }
 
+// A setting fixed by an environment variable is shown but cannot be changed.
+const setLock = (key) => setData.locked[key] ? "disabled" : "";
+const setLockNote = (key) => setData.locked[key]
+    ? `<div class="set-hint">Set by the environment variable ${esc(setData.locked[key])}</div>` : "";
+
+// Test an AI server address and describe the outcome through `say(text, kind)`.
+// Resolves to the models it offers, or null.
+async function checkAi(address, btn, say) {
+    btn.disabled = true;
+    say("Checking…");
+    try {
+        const r = await setRequest("/test-ai", { url: address });
+        say(r.ok ? `Connected. ${r.models.length} model${r.models.length === 1 ? "" : "s"} available.`
+                 : r.message, r.ok ? "ok" : "err");
+        return r.ok ? r.models : null;
+    } catch (e) {
+        say(e.message, "err");
+        return null;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// Save an edit to the saved folder list: see renderFolderEditor.
+async function saveFolders(edit) {
+    const { values } = await setRequest("");
+    return (await saveSetting("project_roots", edit(values.project_roots))).roots;
+}
+
+async function setAutostart() {
+    const r = await fetch("/api/autostart/toggle", { method: "POST" });
+    return (await r.json()).autostart;
+}
+
 // ---- project folders ---------------------------------------------------------
 // Also used by the setup screen. `onChange(edit)` applies `edit`, a function from
 // the saved list to the new one, and resolves to the folders as described by the
@@ -141,20 +175,9 @@ function fillModels(models) {
 }
 
 async function testAi() {
-    const btn = $("#setTest");
-    btn.disabled = true;
-    setMsg("setTestMsg", "Checking…");
-    try {
-        const r = await setRequest("/test-ai", { url: $("#setUrl").value });
-        if (r.ok) fillModels(r.models);
-        setMsg("setTestMsg", r.ok
-            ? `Connected. ${r.models.length} model${r.models.length === 1 ? "" : "s"} available.`
-            : r.message, r.ok ? "ok" : "err");
-    } catch (e) {
-        setMsg("setTestMsg", e.message, "err");
-    } finally {
-        btn.disabled = false;
-    }
+    const models = await checkAi($("#setUrl").value, $("#setTest"),
+                                 (text, kind) => setMsg("setTestMsg", text, kind));
+    if (models && $("#setModel")) fillModels(models);
 }
 
 async function loadSettings() {
@@ -165,10 +188,6 @@ async function loadSettings() {
         view.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
         return;
     }
-    const v = setData.values;
-    const lock = (key) => setData.locked[key] ? "disabled" : "";
-    const lockNote = (key) => setData.locked[key]
-        ? `<div class="set-hint">Set by the environment variable ${esc(setData.locked[key])}</div>` : "";
     const card = (name, ic, body) => `
         <div class="card"><div class="card-head"><h3 class="card-title">${icon(ic)} ${name}</h3></div>${body}</div>`;
 
@@ -176,18 +195,18 @@ async function loadSettings() {
         <div class="set-row" role="radiogroup" aria-labelledby="setFromLabel">
             <div class="set-label" id="setFromLabel">When to track</div>
             <div class="set-ctl">
-                <label class="set-radio"><input type="radio" name="setFrom" value="from" ${lock("track_from")}> From</label>
-                <input id="setFromTime" class="set-input" type="time" aria-label="Start time" ${lock("track_from")}>
-                <label class="set-radio"><input type="radio" name="setFrom" value="all" ${lock("track_from")}> All day</label>
-                ${lockNote("track_from")}
+                <label class="set-radio"><input type="radio" name="setFrom" value="from" ${setLock("track_from")}> From</label>
+                <input id="setFromTime" class="set-input" type="time" aria-label="Start time" ${setLock("track_from")}>
+                <label class="set-radio"><input type="radio" name="setFrom" value="all" ${setLock("track_from")}> All day</label>
+                ${setLockNote("track_from")}
             </div>
         </div>
         <div class="set-row">
             <label class="set-label" for="setIdle">Count as a break after</label>
             <div class="set-ctl">
-                <input id="setIdle" class="set-input set-num" type="number" min="1" max="60" step="1" ${lock("idle_minutes")}>
+                <input id="setIdle" class="set-input set-num" type="number" min="1" max="60" step="1" ${setLock("idle_minutes")}>
                 <span>minutes without keyboard or mouse</span>
-                ${lockNote("idle_minutes")}
+                ${setLockNote("idle_minutes")}
             </div>
         </div>
         <div id="setTrackMsg" class="set-msg" role="status"></div>`)
@@ -198,15 +217,15 @@ async function loadSettings() {
         <div class="set-row">
             <label class="set-label" for="setReport">Write my report at</label>
             <div class="set-ctl">
-                <input id="setReport" class="set-input" type="time" ${lock("report_time")}>
-                ${lockNote("report_time")}
+                <input id="setReport" class="set-input" type="time" ${setLock("report_time")}>
+                ${setLockNote("report_time")}
                 <div class="set-hint">If today's report is already written, a new time starts tomorrow.</div>
             </div>
         </div>
         <div class="set-row">
             <label class="set-label" for="setAi">Write reports with AI</label>
             <div class="set-ctl">
-                <input id="setAi" class="set-switch" type="checkbox" role="switch" ${lock("ai_enabled")}>
+                <input id="setAi" class="set-switch" type="checkbox" role="switch" ${setLock("ai_enabled")}>
                 <span class="set-hint">Uses LM Studio on this PC. When it's off, you get a simple report.</span>
             </div>
         </div>
@@ -214,9 +233,9 @@ async function loadSettings() {
             <div class="set-row">
                 <label class="set-label" for="setUrl">Server address</label>
                 <div class="set-ctl">
-                    <input id="setUrl" class="set-input set-wide" type="text" autocomplete="off" spellcheck="false" ${lock("ai_url")}>
+                    <input id="setUrl" class="set-input set-wide" type="text" autocomplete="off" spellcheck="false" ${setLock("ai_url")}>
                     <button id="setTest" class="btn" type="button">Test connection</button>
-                    ${lockNote("ai_url")}
+                    ${setLockNote("ai_url")}
                     <div id="setRemote" class="set-warn" hidden>Your activity text will be sent to this address.</div>
                     <div id="setTestMsg" class="set-msg" role="status"></div>
                 </div>
@@ -224,8 +243,8 @@ async function loadSettings() {
             <div class="set-row">
                 <label class="set-label" for="setModel">Model</label>
                 <div class="set-ctl">
-                    <select id="setModel" class="set-input set-wide" ${lock("ai_model")}></select>
-                    ${lockNote("ai_model")}
+                    <select id="setModel" class="set-input set-wide" ${setLock("ai_model")}></select>
+                    ${setLockNote("ai_model")}
                 </div>
             </div>
         </div>
@@ -235,7 +254,12 @@ async function loadSettings() {
             <label class="set-label" for="setAuto">Start with Windows</label>
             <div class="set-ctl"><input id="setAuto" class="set-switch" type="checkbox" role="switch"></div>
         </div>
+        <div class="set-row">
+            <div class="set-label">First-time setup</div>
+            <div class="set-ctl"><button id="setAgain" class="btn" type="button">Run setup again</button></div>
+        </div>
         <div id="setAppMsg" class="set-msg" role="status"></div>`);
+    $("#setAgain").addEventListener("click", () => openSetup(true));
 
     const from = $("#setFromTime"), idle = $("#setIdle"), report = $("#setReport"),
           ai = $("#setAi"), url = $("#setUrl"), model = $("#setModel"), auto = $("#setAuto");
@@ -298,7 +322,7 @@ async function loadSettings() {
     auto.addEventListener("change", async () => {
         const want = auto.checked;
         try {
-            auto.checked = (await api("/api/autostart/toggle", { method: "POST" })).autostart;
+            auto.checked = await setAutostart();
             setMsg("setAppMsg", auto.checked === want ? "Saved." : "Windows did not accept the change.",
                    auto.checked === want ? "ok" : "err");
         } catch {
@@ -310,8 +334,7 @@ async function loadSettings() {
 
     const box = $("#setFolders");
     renderFolderEditor(box, setData.roots, async (edit) => {
-        const { values } = await setRequest("");
-        const { roots } = await saveSetting("project_roots", edit(values.project_roots));
+        const roots = await saveFolders(edit);
         if (!box.isConnected) loadSettings();   // redrawn while the folder window was open
         return roots;
     });

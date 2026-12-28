@@ -1,4 +1,5 @@
 """Flask dashboard + JSON API for todos, activity and reports."""
+import os
 import time
 from datetime import datetime
 
@@ -18,12 +19,19 @@ app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True  # pick up index.html edits w/o restart
 app.config["MAX_CONTENT_LENGTH"] = 256 * 1024  # reject oversized request bodies
 app.register_blueprint(api_settings.bp)
+app.register_blueprint(api_settings.setup_bp)
 
 VALID_STATUS = {"done", "in_progress", "pending"}
 MAX_TEXT = 500
 
 # Set by app.py so the dashboard can pause/resume + read state.
 TRACKER = None
+
+
+def _dev():
+    """The Test tools can add sample data and delete a day, so they exist only
+    when asked for."""
+    return os.environ.get("AI_TODO_DEV", "").strip() == "1"
 
 
 def _today():
@@ -107,6 +115,12 @@ def _guard_host():
                 return jsonify({"error": "forbidden origin"}), 403
 
 
+@app.before_request
+def _guard_test_tools():
+    if request.path.startswith("/api/test/") and not _dev():
+        return jsonify({"error": "Not Found", "status": 404}), 404
+
+
 @app.errorhandler(Exception)
 def _json_errors(e):
     from werkzeug.exceptions import HTTPException
@@ -135,6 +149,8 @@ def status():
         "today": _today(),
         "paused": bool(TRACKER.paused) if TRACKER else False,
         "autostart": autostart.is_enabled(),
+        "setup_done": settings.get("setup_done"),
+        "dev": _dev(),
         "ai_wanted": wanted,
         "ai_enabled": online,
         "ai_model": llm.detect_model() if online else None,

@@ -30,6 +30,7 @@ class Rig:
     def __init__(self, monkeypatch):
         self.rows = []
         database.init_db()
+        settings.set("setup_done", True)
         settings.set("project_roots",
                      [{"path": r"D:\BlenderProjects", "kind": "children"}])
         self.clock = [T0]
