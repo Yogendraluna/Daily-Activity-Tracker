@@ -3,6 +3,7 @@ from datetime import datetime
 
 import pytest
 
+import database
 import summarizer
 
 TODAY = datetime.now().strftime("%Y-%m-%d")
@@ -15,8 +16,13 @@ def _row(app="Firefox", project=None, category="Browser", duration=600,
             "topic": topic, "source": source, "is_idle": is_idle}
 
 
+@pytest.fixture(autouse=True)
+def _db():
+    database.init_db()
+
+
 def _agg(monkeypatch, rows, live=None, day="1999-01-01"):
-    monkeypatch.setattr(summarizer, "get_activity", lambda d: rows)
+    monkeypatch.setattr(database, "get_activity", lambda d: rows)
     monkeypatch.setattr(summarizer.tracker, "live_session", lambda: live)
     return summarizer._aggregate(day)
 
@@ -26,10 +32,10 @@ def test_leisure_and_plain_youtube_rows_do_not_overwrite_each_other(monkeypatch)
         _row(project="YouTube", category="Leisure", duration=600, title="Funny cats"),
         _row(project="YouTube", category="Browser", duration=300, title="Inbox"),
     ])
-    assert agg["by_proj"] == {("Firefox", "YouTube", "Leisure"): 600,
-                              ("Firefox", "YouTube", "Browser"): 300}
-    work = [k for k in agg["by_proj"] if summarizer._is_work(k[2])]
-    assert work == [("Firefox", "YouTube", "Browser")]
+    assert agg["by_proj"] == {("Firefox", "YouTube", "Leisure", False): 600,
+                              ("Firefox", "YouTube", "Browser", True): 300}
+    work = [k for k in agg["by_proj"] if k[3]]
+    assert work == [("Firefox", "YouTube", "Browser", True)]
 
 
 def test_learning_is_grouped_by_topic(monkeypatch):
@@ -39,7 +45,7 @@ def test_learning_is_grouped_by_topic(monkeypatch):
         _row(project="YouTube", category="Research", duration=600,
              topic="Unreal Engine", source="learning", title="UE5 lighting"),
     ])
-    assert agg["by_proj"] == {("Firefox", "Learning: Unreal Engine", "Research"): 1800}
+    assert agg["by_proj"] == {("Firefox", "Learning: Unreal Engine", "Research", True): 1800}
 
 
 def test_live_research_session_uses_the_same_key(monkeypatch):
@@ -47,7 +53,7 @@ def test_live_research_session_uses_the_same_key(monkeypatch):
             "project": None, "is_idle": False, "url": "", "topic": "Blender",
             "start_ts": 0, "elapsed": 90}
     agg = _agg(monkeypatch, [], live=live, day=TODAY)
-    assert agg["by_proj"] == {("Firefox", "Learning: Blender", "Research"): 90}
+    assert agg["by_proj"] == {("Firefox", "Learning: Blender", "Research", True): 90}
 
 
 def test_live_research_on_a_site_is_learning_not_the_site(monkeypatch):
@@ -56,14 +62,14 @@ def test_live_research_on_a_site_is_learning_not_the_site(monkeypatch):
             "project": "YouTube", "is_idle": False, "url": "", "topic": "Blender",
             "start_ts": 0, "elapsed": 90}
     agg = _agg(monkeypatch, [], live=live, day=TODAY)
-    assert list(agg["by_proj"]) == [("Firefox", "Learning: Blender", "Research")]
+    assert list(agg["by_proj"]) == [("Firefox", "Learning: Blender", "Research", True)]
 
 
 def test_research_linked_to_a_project_is_keyed_by_the_project(monkeypatch):
     agg = _agg(monkeypatch, [_row(project="Beetle Car", category="Research",
                                   source="research", topic="Car rigging",
                                   duration=300, title="Rig tutorial")])
-    assert list(agg["by_proj"]) == [("Firefox", "Beetle Car", "Research")]
+    assert list(agg["by_proj"]) == [("Firefox", "Beetle Car", "Research", True)]
 
 
 def test_historic_rows_without_topic_aggregate(monkeypatch):
@@ -77,9 +83,9 @@ def test_historic_rows_without_topic_aggregate(monkeypatch):
              topic=None, source=None),
     ]
     agg = _agg(monkeypatch, rows)
-    assert agg["by_proj"][("Steam", "General", "Other")] == 150
-    assert agg["by_proj"][("Firefox", "General", "Other")] == 20
-    assert agg["by_proj"][("Firefox", "Learning: General", "Research")] == 30
+    assert agg["by_proj"][("Steam", "General", "Other", True)] == 150
+    assert agg["by_proj"][("Firefox", "General", "Other", True)] == 20
+    assert agg["by_proj"][("Firefox", "Learning: General", "Research", True)] == 30
     assert agg["total"] == 200
 
 
@@ -109,7 +115,7 @@ def _rows_for_text():
 
 
 def test_context_labels_linked_research_and_learning(monkeypatch):
-    monkeypatch.setattr(summarizer, "get_activity", lambda d: _rows_for_text())
+    monkeypatch.setattr(database, "get_activity", lambda d: _rows_for_text())
     monkeypatch.setattr(summarizer.tracker, "live_session", lambda: None)
     monkeypatch.setattr(summarizer, "get_todos", lambda d: [])
     text, _, _ = summarizer._build_context("1999-01-01")
@@ -125,7 +131,7 @@ def test_context_labels_linked_research_and_learning(monkeypatch):
 
 
 def test_rule_based_lists_learning_and_channel(monkeypatch):
-    monkeypatch.setattr(summarizer, "get_activity", lambda d: _rows_for_text())
+    monkeypatch.setattr(database, "get_activity", lambda d: _rows_for_text())
     monkeypatch.setattr(summarizer.tracker, "live_session", lambda: None)
     agg = summarizer._aggregate("1999-01-01")
     tasks, _ = summarizer._rule_based_tasks("1999-01-01", agg, [])

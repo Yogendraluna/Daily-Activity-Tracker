@@ -90,10 +90,10 @@ def test_a_game_is_absent_from_work_done_but_present_in_the_breakdown():
     import summarizer
     agg = {
         "total": 5400.0,
-        "by_proj": {("Counter-Strike 2", "General", "Leisure"): 3600.0,
-                    ("Blender", "Beetle Car", "3D / Modeling"): 1800.0},
-        "proj_count": {("Counter-Strike 2", "General", "Leisure"): 3,
-                       ("Blender", "Beetle Car", "3D / Modeling"): 5},
+        "by_proj": {("Counter-Strike 2", "General", "Leisure", False): 3600.0,
+                    ("Blender", "Beetle Car", "3D / Modeling", True): 1800.0},
+        "proj_count": {("Counter-Strike 2", "General", "Leisure", False): 3,
+                       ("Blender", "Beetle Car", "3D / Modeling", True): 5},
         "by_cat": {"Leisure": 3600.0, "3D / Modeling": 1800.0},
     }
     tasks, notes = summarizer._rule_based_tasks("1999-01-01", agg, [])

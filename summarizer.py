@@ -6,8 +6,9 @@ from collections import defaultdict
 from datetime import datetime
 
 from config import IDLE_BREAK_CAP, REPORTS_DIR
-from database import get_activity, get_todos, save_report
-from classifier import NON_WORK_CATEGORIES, is_work_category as _is_work
+from database import get_todos, save_report
+from classifier import NON_WORK_CATEGORIES, is_work_category  # noqa: F401 (re-exported)
+from effective import day_rows, live_row
 import llm
 import settings
 import tracker
@@ -42,9 +43,10 @@ def _subject(row):
     """What a row is *about*. Research rows linked to a project are about that
     project; unlinked research is learning, grouped by topic. Everything else
     is about its project, or "General". Works on flushed rows and on the live
-    session (which has no `source`: linking happens at flush)."""
+    session (which has no `source`: linking happens at flush). A project set by
+    a correction or a rule always counts."""
     if (row.get("category") or "Other") == "Research":
-        if row.get("source") == "research" and row.get("project"):
+        if row.get("source") in ("research", "correction", "rule") and row.get("project"):
             return row["project"]
         return f"Learning: {row.get('topic') or 'General'}"
     return row.get("project") or "General"
@@ -54,21 +56,22 @@ def _aggregate(day):
     """Return structured breakdown for the day (idle excluded). Includes the
     tracker's in-progress session so 'active time' reflects the app in use now.
 
-    Groups are keyed (app, subject, category) so that, for example, a Leisure
-    YouTube row and a plain Browser YouTube row stay apart."""
-    all_rows = get_activity(day)
+    Groups are keyed (app, subject, category, is_work) so that, for example, a
+    Leisure YouTube row and a plain Browser YouTube row stay apart. Rows come
+    with the user's corrections and rules applied."""
+    all_rows = day_rows(day)
     rows = [r for r in all_rows if not r["is_idle"]]
     total = sum(r["duration"] for r in rows)
 
     by_app = defaultdict(float)
     by_cat = defaultdict(float)
-    by_proj = defaultdict(float)          # (app, subject, category) -> seconds
+    by_proj = defaultdict(float)          # (app, subject, category, is_work) -> seconds
     group_titles = defaultdict(set)
     group_urls = defaultdict(set)
 
     def add(row, dur):
         cat = row.get("category") or "Other"
-        key = (row["app"], _subject(row), cat)
+        key = (row["app"], _subject(row), cat, row["is_work"])
         by_app[row["app"]] += dur
         by_cat[cat] += dur
         by_proj[key] += dur
@@ -86,6 +89,7 @@ def _aggregate(day):
     # Fold in the live, not-yet-flushed session (today only).
     live = tracker.live_session()
     if live and live["elapsed"] >= 1 and day == datetime.now().strftime("%Y-%m-%d"):
+        live = live_row(live, day)
         dur = live["elapsed"]
         if live["is_idle"]:
             idle += dur
@@ -120,10 +124,10 @@ def _build_context(day):
     lines.append("WORK ITEMS (each = an app + the subject inferred from its "
                  "file/window/tab titles). The user names files after the "
                  "project, so the subject is the real project/task name:")
-    for (app, proj, cat), sec in sorted(agg["by_proj"].items(), key=lambda x: -x[1]):
-        if sec < 60 or not _is_work(cat):
+    for key, sec in sorted(agg["by_proj"].items(), key=lambda x: -x[1]):
+        app, proj, cat, is_work = key
+        if sec < 60 or not is_work:
             continue
-        key = (app, proj, cat)
         titles = agg["proj_titles"].get(key, [])
         n = agg["proj_count"].get(key, len(titles))
         meeting = " [MEETING/CALL app]" if app in MEETING_APPS else ""
@@ -178,10 +182,11 @@ def _work_item_line(app, proj, sec, n):
 def _rule_based_tasks(day, agg, todos):
     """Build the work-done task list + notes from tracked activity (no model)."""
     items = []
-    for (app, proj, cat), sec in sorted(agg["by_proj"].items(), key=lambda x: -x[1]):
-        if sec < 120 or not _is_work(cat):   # skip blips & non-work
+    for key, sec in sorted(agg["by_proj"].items(), key=lambda x: -x[1]):
+        app, proj, cat, is_work = key
+        if sec < 120 or not is_work:         # skip blips & non-work
             continue
-        n = agg["proj_count"].get((app, proj, cat), 0)
+        n = agg["proj_count"].get(key, 0)
         if cat == "Research" and proj.startswith("Learning: "):
             items.append(f"{proj} · {_fmt_dur(sec)}")
         elif cat == "Research":
@@ -314,9 +319,9 @@ def _build_markdown(day, tasks, notes, agg, todos, engine_label):
     return "\n".join(md)
 
 
-def _persist(day, tasks, notes, engine, agg, todos):
+def _persist(day, tasks, notes, engine, agg, todos, as_of):
     markdown = _build_markdown(day, tasks, notes, agg, todos, engine)
-    save_report(day, markdown, engine, time.time(), ai_notes=notes, tasks=tasks)
+    save_report(day, markdown, engine, as_of, ai_notes=notes, tasks=tasks)
     _write_md(day, markdown)
     return markdown
 
@@ -331,6 +336,9 @@ def generate_report(day=None, ai_only=False, prefer_ai=True):
     if day is None:
         day = datetime.now().strftime("%Y-%m-%d")
 
+    # The report is dated from when its data was read: the model can take
+    # minutes, and a correction made meanwhile must show as newer.
+    as_of = time.time()
     context, agg, todos = _build_context(day)
 
     ai = (_ai_tasks(day, context)
@@ -344,7 +352,7 @@ def generate_report(day=None, ai_only=False, prefer_ai=True):
         tasks, notes = _rule_based_tasks(day, agg, todos)
         engine = "rule-based"
 
-    markdown = _persist(day, tasks, notes, engine, agg, todos)
+    markdown = _persist(day, tasks, notes, engine, agg, todos, as_of)
     return {"day": day, "engine": engine, "markdown": markdown, "tasks": tasks,
             "ai_notes": notes}
 

@@ -8,12 +8,13 @@ from flask import Flask, jsonify, make_response, request, render_template
 import api_settings
 import autostart
 import database as db
+import effective
 import llm
 import settings
 import tracker
 from config import REPORTS_DIR
 from scheduler import upgrade_pending_reports
-from summarizer import _aggregate, _fmt_dur, _is_work, generate_report, rebuild_report_markdown
+from summarizer import _aggregate, _fmt_dur, generate_report, rebuild_report_markdown
 
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True  # pick up index.html edits w/o restart
@@ -176,7 +177,7 @@ def autostart_toggle():
 def today_activity():
     day = request.args.get("day", _today())
     agg = _aggregate(day)
-    rows = db.get_activity(day)
+    rows = effective.day_rows(day)
     timeline = [{
         "app": r["app"], "title": r["title"], "project": r["project"],
         "category": r["category"], "duration": r["duration"],
@@ -189,6 +190,7 @@ def today_activity():
     # Append the live, in-progress session (today only) as an open entry.
     live = tracker.live_session()
     if live and live["elapsed"] >= 1 and day == _today():
+        live = effective.live_row(live, day)
         timeline.append({
             "app": live["app"], "title": live["title"], "project": live["project"],
             "category": live["category"], "duration": int(live["elapsed"]),
@@ -206,8 +208,8 @@ def today_activity():
     # Projects & files: drop non-work (Spotify/System) and merge duplicates
     # (e.g. YouTube listed many times) by a normalized app+project key.
     merged = {}
-    for (a, p, cat), s in agg["by_proj"].items():
-        if not _is_work(cat):
+    for (a, p, _cat, is_work), s in agg["by_proj"].items():
+        if not is_work:
             continue
         key = (a, (p or "").strip().lower())
         if key in merged:
@@ -352,8 +354,8 @@ def _report_payload(day):
           "pct": round(s / total * 100)} for c, s in agg["by_cat"].items()],
         key=lambda x: -x["seconds"],
     )
-    n_projects = len({(p or "").strip().lower() for (a, p, cat) in agg["by_proj"].keys()
-                      if _is_work(cat)})
+    n_projects = len({(p or "").strip().lower() for (_a, p, _cat, is_work) in agg["by_proj"]
+                      if is_work})
     n_apps = len(agg["by_app"])
     gen_ts = rep["generated_ts"] if rep else None
     return {
@@ -361,6 +363,7 @@ def _report_payload(day):
         "generated": rep is not None,
         "engine": rep["engine"] if rep else None,
         "edited": bool(rep["edited"]) if rep else False,
+        "changed_since_report": bool(gen_ts) and effective.changed_since(day, gen_ts),
         "ai_notes": (rep.get("ai_notes") if rep else None) or "",
         "generated_at": datetime.fromtimestamp(gen_ts).strftime("%I:%M %p").lstrip("0")
                         if gen_ts else None,
